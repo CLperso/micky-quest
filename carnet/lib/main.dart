@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:math';
-import 'dart:ui' show PlatformDispatcher;
+import 'dart:ui' show PlatformDispatcher, PointerDeviceKind;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -64,6 +64,8 @@ class CarnetApp extends StatelessWidget {
     return MaterialApp(
       title: 'Carnet Micky',
       debugShowCheckedModeBanner: false,
+      // le stylet sert à écrire : il ne fait jamais défiler (le doigt, si)
+      scrollBehavior: const MaterialScrollBehavior().copyWith(dragDevices: {PointerDeviceKind.touch, PointerDeviceKind.trackpad, PointerDeviceKind.mouse}),
       theme: ThemeData(
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(seedColor: pal.acc, brightness: pal.dark ? Brightness.dark : Brightness.light),
