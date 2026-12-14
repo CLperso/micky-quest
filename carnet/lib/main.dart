@@ -705,7 +705,7 @@ class _Planner extends StatelessWidget {
                 color: (i == tCover ? coverColor : (i == tLib ? pal.card : tabs[(order.indexOf(i) - 2) % tabs.length])).withValues(alpha: tab == i ? 1 : 0.8),
                 borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
               ),
-              child: Text(i == tCover ? (StoreScope.of(context).notebooks[nbTitleKey]?.title ?? tabNames[i]) : tabNames[i], style: body(12, pal.dark ? Colors.white : pal.ink, w: FontWeight.w800)),
+              child: Text(tabNames[i], style: body(12, pal.dark ? Colors.white : pal.ink, w: FontWeight.w800)),
             ),
           ),
       ]),
