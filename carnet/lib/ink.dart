@@ -33,7 +33,7 @@ const nibs = [
   Nib('gel', 'Stylo gel', width: 2.6, thinning: 0.3, streamline: 0.5, taperStart: 3, taperEnd: 6),
   Nib('stylo', 'Fineliner', width: 2.2, thinning: 0.45, streamline: 0.5, taperStart: 2, taperEnd: 8),
   Nib('plume', 'Plume', width: 4.2, thinning: 0.35, streamline: 0.55, taperStart: 3, taperEnd: 9, angle: 0.55),
-  Nib('calligraphie', 'Calligraphie', width: 7, thinning: 0.2, streamline: 0.55, taperStart: 2, taperEnd: 6, angle: 0.85),
+  Nib('calligraphie', 'Plume large', width: 7, thinning: 0.2, streamline: 0.55, taperStart: 2, taperEnd: 6, angle: 0.85),
   Nib('feutre', 'Feutre', width: 4, thinning: 0, streamline: 0.15, multiply: true, even: true),
   Nib('pinceau', 'Pinceau', width: 10, thinning: 0.8, streamline: 0.5, taperStart: 18, taperEnd: 40, alpha: 0.9, multiply: true),
   Nib('aquarelle', 'Aquarelle', width: 16, thinning: 0.5, streamline: 0.45, taperStart: 10, taperEnd: 24, alpha: 0.42, multiply: true),
