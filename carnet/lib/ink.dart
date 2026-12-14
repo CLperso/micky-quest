@@ -23,14 +23,17 @@ class Nib {
   final double alpha;
   final bool multiply; // repasser dessus fonce la couleur
   final bool even; // trait régulier aux bouts ronds (aucune variation)
+  final double angle; // bec biseauté (0 = rond, 1 = très calligraphique)
   const Nib(this.id, this.name,
-      {required this.width, this.thinning = 0.5, this.streamline = 0.5, this.taperStart = 0, this.taperEnd = 0, this.alpha = 1, this.multiply = false, this.even = false});
+      {required this.width, this.thinning = 0.5, this.streamline = 0.5, this.taperStart = 0, this.taperEnd = 0, this.alpha = 1, this.multiply = false, this.even = false, this.angle = 0});
 }
 
 const nibs = [
   Nib('bille', 'Stylo bille', width: 2.8, thinning: 0, streamline: 0.45, even: true),
-  Nib('stylo', 'Stylo', width: 2.6, thinning: 0.45, streamline: 0.5, taperStart: 2, taperEnd: 8),
-  Nib('plume', 'Plume', width: 5, thinning: 0.3, streamline: 0.55),
+  Nib('gel', 'Stylo gel', width: 2.6, thinning: 0.3, streamline: 0.5, taperStart: 3, taperEnd: 6),
+  Nib('stylo', 'Fineliner', width: 2.2, thinning: 0.45, streamline: 0.5, taperStart: 2, taperEnd: 8),
+  Nib('plume', 'Plume', width: 4.2, thinning: 0.35, streamline: 0.55, taperStart: 3, taperEnd: 9, angle: 0.55),
+  Nib('calligraphie', 'Calligraphie', width: 7, thinning: 0.2, streamline: 0.55, taperStart: 2, taperEnd: 6, angle: 0.85),
   Nib('feutre', 'Feutre', width: 4, thinning: 0, streamline: 0.15, multiply: true, even: true),
   Nib('pinceau', 'Pinceau', width: 10, thinning: 0.8, streamline: 0.5, taperStart: 18, taperEnd: 40, alpha: 0.9, multiply: true),
   Nib('aquarelle', 'Aquarelle', width: 16, thinning: 0.5, streamline: 0.45, taperStart: 10, taperEnd: 24, alpha: 0.42, multiply: true),
@@ -122,23 +125,35 @@ Path _outline(Stroke s) {
     return path..addOval(Rect.fromCircle(center: pts.first, radius: max(size / 2, 0.8)));
   }
 
-  // 3. bords gauche et droit
-  final left = <Offset>[], right = <Offset>[];
+  // 3. bords gauche et droit (bec biseauté : épaisseur selon la direction du trait)
+  final left = <Offset>[], right = <Offset>[], rr = <double>[], ang = <double>[];
   for (var i = 0; i < pts.length; i++) {
     final a = pts[max(0, i - 1)], b = pts[min(pts.length - 1, i + 1)];
     var dir = b - a;
     if (dir.distance == 0) dir = const Offset(1, 0);
     final u = dir / dir.distance;
-    var n = Offset(-u.dy, u.dx);
+    final n = Offset(-u.dy, u.dx);
     var r = radii[i];
-    if (s.tool == 'plume') {
-      // bec biseauté à 45° : large en descendant, fin en travers
+    if (nib.angle > 0) {
+      // bec à 45° : large en descendant, fin en travers (comme une plume)
       const nibAngle = -pi / 4;
       final theta = atan2(u.dy, u.dx);
-      r *= 0.18 + 0.82 * sin(theta - nibAngle).abs();
+      r *= (1 - nib.angle) + nib.angle * sin(theta - nibAngle).abs();
     }
+    rr.add(r);
+    ang.add(atan2(n.dy, n.dx));
     left.add(pts[i] + n * r);
     right.add(pts[i] - n * r);
+  }
+  // les rayons varient en douceur (évite les à-coups du bec)
+  for (var pass = 0; pass < 2; pass++) {
+    for (var i = 1; i < rr.length - 1; i++) {
+      final m = (rr[i - 1] + rr[i] * 2 + rr[i + 1]) / 4;
+      final k = m / max(rr[i], 0.01);
+      left[i] = pts[i] + (left[i] - pts[i]) * k;
+      right[i] = pts[i] + (right[i] - pts[i]) * k;
+      rr[i] = m;
+    }
   }
 
   void smooth(List<Offset> l) {
@@ -149,17 +164,26 @@ Path _outline(Stroke s) {
     path.lineTo(l.last.dx, l.last.dy);
   }
 
+  /// Bout rond : un demi-cercle exact, du bord gauche au bord droit, en passant par l'avant (ou l'arrière) du trait.
+  void cap(Offset c, double r, double a0, bool forward) {
+    if (r < 0.9) {
+      // pointe fine : on referme simplement
+      return;
+    }
+    const n = 10;
+    for (var k = 1; k < n; k++) {
+      final a = forward ? a0 - pi * k / n : a0 - pi - pi * k / n;
+      path.lineTo(c.dx + cos(a) * r, c.dy + sin(a) * r);
+    }
+  }
+
+  final flat = s.tool == 'surligneur';
   path.moveTo(left.first.dx, left.first.dy);
   smooth(left);
-  final flat = s.tool == 'surligneur';
-  if (flat) {
-    path.lineTo(right.last.dx, right.last.dy);
-  } else {
-    path.arcToPoint(right.last, radius: Radius.circular(max(radii.last, 0.5)), clockwise: true);
-  }
-  final r = right.reversed.toList();
-  smooth(r);
-  if (!flat) path.arcToPoint(left.first, radius: Radius.circular(max(radii.first, 0.5)), clockwise: true);
+  if (!flat) cap(pts.last, rr.last, ang.last, true);
+  path.lineTo(right.last.dx, right.last.dy);
+  smooth(right.reversed.toList());
+  if (!flat) cap(pts.first, rr.first, ang.first, false);
   path.close();
   return path;
 }

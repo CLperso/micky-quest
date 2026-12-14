@@ -59,6 +59,7 @@ class CarnetApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
+    gCustomPal = Pal.custom(store.settings.customPal);
     final pal = Pal.byId(store.settings.theme);
     gTitleStyle = store.settings.titleStyle;
     return MaterialApp(

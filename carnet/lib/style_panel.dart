@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'canvas.dart';
 import 'pages/free.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -63,7 +64,34 @@ class StylePanel extends StatelessWidget {
           child: ListView(padding: const EdgeInsets.fromLTRB(20, 0, 20, 24), children: [
             Text('Tout se change à tout moment. Le papier et les couleurs se règlent aussi page par page dans l’atelier.', style: body(12, pal.soft, w: FontWeight.w600)),
             lab('Ambiance'),
-            Wrap(spacing: 10, runSpacing: 10, children: [for (final p in Pal.all) swatch(p)]),
+            Wrap(spacing: 10, runSpacing: 10, children: [for (final p in Pal.all) swatch(p), swatch(Pal.custom(st.customPal))]),
+            if (st.theme == 'perso') ...[
+              const SizedBox(height: 10),
+              Text('Ma palette : touche une couleur pour la changer', style: body(12, pal.soft, w: FontWeight.w700)),
+              const SizedBox(height: 6),
+              Wrap(spacing: 12, runSpacing: 8, children: [
+                for (final (i, n) in const [(0, 'papier'), (1, 'encre'), (2, 'accent'), (3, 'accent 2'), (4, 'couverture')])
+                  GestureDetector(
+                    onTap: () async {
+                      final c = await pickColor(context, store, title: 'Couleur · $n');
+                      if (c == null) return;
+                      while (st.customPal.length < 5) {
+                        st.customPal.add(0xFF888888);
+                      }
+                      st.customPal[i] = c;
+                      await save();
+                    },
+                    child: Column(children: [
+                      Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(color: Color(i < st.customPal.length ? st.customPal[i] : 0xFF888888), shape: BoxShape.circle, border: Border.all(color: pal.line, width: 2)),
+                      ),
+                      Text(n, style: body(10.5, pal.soft)),
+                    ]),
+                  ),
+              ]),
+            ],
             lab('Papier'),
             Wrap(spacing: 10, runSpacing: 8, children: [
               for (final (k, n) in [...freePapers, ('kraft', 'Kraft')])

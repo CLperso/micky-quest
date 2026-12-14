@@ -586,6 +586,7 @@ class Settings {
   double mickyCoach; // 0 = amie, 1 = coach
   List<String> mickySees; // ce que Micky voit : tasks, trackers, cycle, journal
   bool signsPostit; // post-it des signes sur les pages du jour
+  List<int> customPal; // ma palette : papier, encre, accent, accent 2, couverture
   String jrnPin; // code du journal (empreinte du code, jamais le code lui-même)
   int mod;
 
@@ -615,18 +616,20 @@ class Settings {
       this.mickyCoach = 0.45,
       List<String>? mickySees,
       bool? signsPostit,
+      List<int>? customPal,
       String? jrnPin,
       int? mod})
       : labels = labels ?? {},
         mickySees = mickySees ?? ['tasks', 'trackers', 'cycle'],
         signsPostit = signsPostit ?? true,
+        customPal = customPal ?? [0xFFFBF7F0, 0xFF4A3F38, 0xFFC07A55, 0xFF9CA88A, 0xFFB79E86],
         jrnPin = jrnPin ?? '',
         hidden = hidden ?? [],
         palette = palette ?? [...defaultPalette],
         mod = mod ?? 0;
 
   factory Settings.fromJson(Map<String, dynamic> j) => Settings(
-        theme: const ['rose', 'sauge', 'lavande', 'nuit'].contains(j['theme']) ? j['theme'] as String : 'rose',
+        theme: const ['rose', 'sauge', 'lavande', 'nuit', 'automne', 'encre', 'perso'].contains(j['theme']) ? j['theme'] as String : 'rose',
         palette: j['pal'] is List && (j['pal'] as List).length >= 10 ? (j['pal'] as List).map((e) => (e as num).toInt()).toList() : null,
         syncRepo: _s(j['repo']),
         syncToken: _s(j['tok']),
@@ -649,6 +652,7 @@ class Settings {
         mickyCoach: _d(j['mc'], 0.45),
         mickySees: j['ms'] is List ? (j['ms'] as List).map((e) => '$e').toList() : null,
         signsPostit: j['sp'] is bool ? j['sp'] as bool : null,
+        customPal: j['cp'] is List ? (j['cp'] as List).map((e) => (e as num).toInt()).toList() : null,
         jrnPin: j['jp'] is String ? j['jp'] as String : null,
         mod: _i(j['mod']),
       );
@@ -671,6 +675,7 @@ class Settings {
         'mc': mickyCoach,
         'ms': mickySees,
         'sp': signsPostit,
+        'cp': customPal,
         'jp': jrnPin,
         'mod': mod,
       };
@@ -691,6 +696,7 @@ class Settings {
     mickyCoach = s.mickyCoach;
     mickySees = s.mickySees;
     signsPostit = s.signsPostit;
+    customPal = s.customPal;
     jrnPin = s.jrnPin;
     mod = s.mod;
   }
