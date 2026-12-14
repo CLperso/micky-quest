@@ -55,7 +55,7 @@ void main() {
     }
 
     await open('Mes pages');
-    expect(find.text('Index'), findsWidgets);
+    expect(find.text('une page'), findsOneWidget);
     await open('Journal');
     expect(find.text('Mon journal'), findsOneWidget);
     await open('Agenda');
