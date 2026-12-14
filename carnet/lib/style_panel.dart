@@ -222,6 +222,53 @@ class StylePanel extends StatelessWidget {
               const Spacer(),
               Text('coach', style: body(11, pal.soft)),
             ]),
+            lab('Marque-pages · mon code couleur'),
+            for (final c in st.bmCats)
+              Row(children: [
+                GestureDetector(
+                  onTap: () async {
+                    final col = await pickColor(context, store, title: 'Couleur · ${c['name']}');
+                    if (col == null) return;
+                    c['color'] = col;
+                    await save();
+                  },
+                  child: Container(width: 26, height: 34, margin: const EdgeInsets.symmetric(vertical: 4), decoration: BoxDecoration(color: Color((c['color'] as num).toInt()), borderRadius: BorderRadius.circular(3))),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: InkWell(
+                    onTap: () async {
+                      final t = await askText(context, 'Nom', initial: '${c['name']}');
+                      if (t == null || t.trim().isEmpty) return;
+                      c['name'] = t.trim();
+                      await save();
+                    },
+                    child: Text('${c['name']}', style: hand(21, pal.ink)),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Supprimer',
+                  onPressed: () async {
+                    st.bmCats.remove(c);
+                    await save();
+                  },
+                  icon: Icon(Icons.close_rounded, size: 18, color: pal.soft),
+                ),
+              ]),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () async {
+                  final t = await askText(context, 'Nouvelle catégorie de marque-page', hint: 'ex. Thèse, Bangalore, Citation…');
+                  if (t == null || t.trim().isEmpty || !context.mounted) return;
+                  final col = await pickColor(context, store, title: 'Sa couleur');
+                  st.bmCats.add({'id': 'c${DateTime.now().millisecondsSinceEpoch}', 'name': t.trim(), 'color': col ?? 0xFFB9A3B0});
+                  await save();
+                },
+                icon: const Icon(Icons.add_rounded),
+                label: const Text('une couleur'),
+              ),
+            ),
             lab('Bullet journal'),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,

@@ -170,6 +170,32 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     if (mounted) setState(() => _syncMsg = err);
   }
 
+  /// Aller à une page d'après sa clé (marque-pages).
+  void goToPage(String key) {
+    final p = key.split(':');
+    if (p.length < 2) return;
+    setState(() {
+      switch (p[0]) {
+        case 'day':
+        case 'jrn':
+        case 'track':
+          day = parseDay(p[1]);
+          tab = p[0] == 'day' ? tDay : (p[0] == 'jrn' ? tJournal : tTrack);
+          narrowPage = key.endsWith(':R') ? 1 : 0;
+        case 'week':
+          day = parseDay(p[1]);
+          tab = tWeek;
+        case 'month':
+          day = parseDay('${p[1]}-01');
+          tab = tMonth;
+        case 'free':
+          tab = tPages;
+          freeSel = p[1];
+          narrowPage = 1;
+      }
+    });
+  }
+
   void openDay(String k) => setState(() {
         tab = tDay;
         day = parseDay(k);
@@ -532,7 +558,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                                     tab = tPages;
                                     freeSel = id;
                                     narrowPage = 1;
-                                  })),
+                                  }), onOpenKey: goToPage),
                             )
                           : null,
                       tab: tab,

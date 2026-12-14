@@ -124,27 +124,51 @@ class _DayStripState extends State<DayStrip> {
 // =====================================================================
 // L'index : tout ce qui est gardé, et la recherche
 // =====================================================================
-Future<void> showIndex(BuildContext context, {required void Function(String day) onOpenDay, required void Function(String pageId) onOpenPage}) async {
+Future<void> showIndex(BuildContext context, {required void Function(String day) onOpenDay, required void Function(String pageId) onOpenPage, void Function(String pageKey)? onOpenKey}) async {
   final store = StoreScope.read(context);
   final pal = Pal.byId(store.settings.theme);
   await showModalBottomSheet(
     context: context,
     isScrollControlled: true,
     backgroundColor: pal.paper,
-    builder: (ctx) => StoreScope(store: store, child: _IndexSheet(onOpenDay: onOpenDay, onOpenPage: onOpenPage)),
+    builder: (ctx) => StoreScope(store: store, child: _IndexSheet(onOpenDay: onOpenDay, onOpenPage: onOpenPage, onOpenKey: onOpenKey)),
   );
 }
 
 class _IndexSheet extends StatefulWidget {
   final void Function(String day) onOpenDay;
   final void Function(String pageId) onOpenPage;
-  const _IndexSheet({required this.onOpenDay, required this.onOpenPage});
+  final void Function(String pageKey)? onOpenKey;
+  const _IndexSheet({required this.onOpenDay, required this.onOpenPage, this.onOpenKey});
   @override
   State<_IndexSheet> createState() => _IndexSheetState();
 }
 
 class _IndexSheetState extends State<_IndexSheet> {
   String _q = '';
+  String? _cat; // filtre du code couleur
+
+  String _pageName(Store store, String key) {
+    final p = key.split(':');
+    if (p.length < 2) return key;
+    switch (p[0]) {
+      case 'day':
+        return niceDay(parseDay(p[1]));
+      case 'jrn':
+        return 'Journal · ${niceDay(parseDay(p[1]))}';
+      case 'track':
+      case 'flowers':
+        return 'Suivis · ${p[1]}';
+      case 'week':
+        return 'Semaine du ${niceDay(parseDay(p[1]))}';
+      case 'month':
+        return niceMonth(p[1]);
+      case 'free':
+        final f = store.freePages[p[1]];
+        return '${f == null || f.title.isEmpty ? 'Page' : f.title}${p.length > 2 ? ' · feuille ${p[2]}' : ''}';
+    }
+    return key;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -233,6 +257,40 @@ class _IndexSheetState extends State<_IndexSheet> {
               },
             ),
         ] else ...[
+          if (store.activeBookmarks.isNotEmpty) ...[
+            Text('Marque-pages', style: titleFont(24, pal.acc)),
+            const SizedBox(height: 4),
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              ChoiceChip(label: const Text('tous'), selected: _cat == null, onSelected: (_) => setState(() => _cat = null)),
+              for (final c in store.settings.bmCats)
+                ChoiceChip(
+                  avatar: CircleAvatar(backgroundColor: Color((c['color'] as num).toInt())),
+                  label: Text('${c['name']}'),
+                  selected: _cat == c['id'],
+                  onSelected: (_) => setState(() => _cat = _cat == c['id'] ? null : '${c['id']}'),
+                ),
+            ]),
+            const SizedBox(height: 6),
+            for (final b in store.activeBookmarks.where((b) => _cat == null || b.cat == _cat))
+              InkWell(
+                onTap: widget.onOpenKey == null
+                    ? null
+                    : () {
+                        Navigator.pop(context);
+                        widget.onOpenKey!(b.page);
+                      },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 5),
+                  child: Row(children: [
+                    Container(width: 12, height: 20, decoration: BoxDecoration(color: Color((store.bmCat(b.cat)?['color'] as num?)?.toInt() ?? 0xFFC07A55), borderRadius: BorderRadius.circular(2))),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text(_pageName(store, b.page), style: hand(20, pal.ink))),
+                    if (b.note.isNotEmpty) Flexible(child: Text(b.note, overflow: TextOverflow.ellipsis, style: body(11.5, pal.soft, w: FontWeight.w700))),
+                  ]),
+                ),
+              ),
+            const SizedBox(height: 14),
+          ],
           Text('Mes pages', style: titleFont(24, pal.acc)),
           for (final p in store.activeFree) _row(pal, p.title.isEmpty ? 'Sans titre' : p.title, 'page${p.sheets > 1 ? ' · ${p.sheets} feuilles' : ''}', () => widget.onOpenPage(p.id)),
           const SizedBox(height: 14),

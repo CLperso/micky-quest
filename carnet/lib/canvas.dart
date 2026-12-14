@@ -279,6 +279,9 @@ class _PageSheetState extends State<PageSheet> {
       Positioned.fill(child: GuideLayer(page: widget.pageKey)),
       // encre
       Positioned.fill(child: InkLayer(pageKey: widget.pageKey)),
+      // marque-pages (rubans en haut de la page)
+      if (!widget.bare || widget.pageKey.startsWith('free:'))
+        Positioned(top: -6, right: 70, child: BookmarkRibbons(page: widget.pageKey, active: desk.mode == Mode.use)),
       // barre de l'élément sélectionné
       if (desk.mode == Mode.deco && desk.selected.isNotEmpty && decos.any((d) => d.id == desk.selected))
         Positioned(top: 8, left: 0, right: 0, child: Center(child: _DecoBar(deco: decos.firstWhere((d) => d.id == desk.selected)))),
@@ -1397,4 +1400,128 @@ class SignPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(SignPainter o) => o.kind != kind || o.c != c;
+}
+
+
+/// Les rubans de marque-page d'une page ; le dernier, en pointillés, en ajoute un.
+class BookmarkRibbons extends StatelessWidget {
+  final String page;
+  final bool active;
+  const BookmarkRibbons({super.key, required this.page, required this.active});
+  @override
+  Widget build(BuildContext context) {
+    final store = StoreScope.of(context);
+    final pal = Pal.byId(store.settings.theme);
+    final list = store.pageBookmarks(page);
+    Widget ribbon(Color c, {bool ghost = false, String tip = ''}) => Tooltip(
+          message: tip,
+          child: SizedBox(
+            width: 22,
+            height: ghost ? 40 : 62,
+            child: CustomPaint(painter: _RibbonPainter(c, ghost)),
+          ),
+        );
+    return IgnorePointer(
+      ignoring: !active,
+      child: Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        for (final b in list)
+          Padding(
+            padding: const EdgeInsets.only(left: 4),
+            child: GestureDetector(
+              onTap: () => editBookmark(context, store, page, b),
+              child: ribbon(Color((store.bmCat(b.cat)?['color'] as num?)?.toInt() ?? 0xFFC07A55), tip: '${store.bmCat(b.cat)?['name'] ?? ''}${b.note.isEmpty ? '' : ' · ${b.note}'}'),
+            ),
+          ),
+        if (active)
+          Padding(
+            padding: const EdgeInsets.only(left: 4),
+            child: GestureDetector(onTap: () => editBookmark(context, store, page, null), child: ribbon(pal.soft, ghost: true, tip: 'Ajouter un marque-page')),
+          ),
+      ]),
+    );
+  }
+}
+
+class _RibbonPainter extends CustomPainter {
+  final Color c;
+  final bool ghost;
+  _RibbonPainter(this.c, this.ghost);
+  @override
+  void paint(Canvas canvas, Size s) {
+    final p = Path()
+      ..moveTo(0, 0)
+      ..lineTo(s.width, 0)
+      ..lineTo(s.width, s.height)
+      ..lineTo(s.width / 2, s.height - 8)
+      ..lineTo(0, s.height)
+      ..close();
+    if (ghost) {
+      final dash = Paint()
+        ..color = c.withValues(alpha: .5)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4;
+      for (final m in p.computeMetrics()) {
+        for (var d = 0.0; d < m.length; d += 6) {
+          canvas.drawPath(m.extractPath(d, min(d + 3, m.length)), dash);
+        }
+      }
+      return;
+    }
+    canvas.drawShadow(p, Colors.black, 2, false);
+    canvas.drawPath(p, Paint()..color = c);
+    canvas.drawLine(Offset(3, 0), Offset(3, s.height - 3), Paint()..color = Colors.white.withValues(alpha: .25)..strokeWidth = 1.2);
+  }
+
+  @override
+  bool shouldRepaint(_RibbonPainter o) => o.c != c || o.ghost != ghost;
+}
+
+/// Poser, changer ou enlever un marque-page.
+Future<void> editBookmark(BuildContext context, Store store, String page, Bookmark? b) async {
+  final pal = Pal.byId(store.settings.theme);
+  var cat = b?.cat ?? (store.settings.bmCats.isEmpty ? '' : '${store.settings.bmCats.first['id']}');
+  final note = TextEditingController(text: b?.note ?? '');
+  final r = await showModalBottomSheet<String>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: pal.paper,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setS) => Padding(
+        padding: EdgeInsets.fromLTRB(20, 16, 20, 20 + MediaQuery.of(ctx).viewInsets.bottom),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(b == null ? 'Marque-page' : 'Ce marque-page', style: titleFont(28, pal.ink)),
+          const SizedBox(height: 10),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final c in store.settings.bmCats)
+              ChoiceChip(
+                avatar: CircleAvatar(backgroundColor: Color((c['color'] as num).toInt())),
+                label: Text('${c['name']}'),
+                selected: cat == c['id'],
+                onSelected: (_) => setS(() => cat = '${c['id']}'),
+              ),
+          ]),
+          const SizedBox(height: 8),
+          TextField(controller: note, decoration: const InputDecoration(labelText: 'Un petit mot (facultatif)')),
+          const SizedBox(height: 6),
+          Text('Ton code couleur se règle dans Mon style.', style: body(11.5, pal.soft, w: FontWeight.w600)),
+          const SizedBox(height: 12),
+          Row(children: [
+            if (b != null) TextButton(onPressed: () => Navigator.pop(ctx, 'del'), child: const Text('Enlever')),
+            const Spacer(),
+            FilledButton(onPressed: () => Navigator.pop(ctx, 'ok'), child: Text(b == null ? 'Poser' : 'OK')),
+          ]),
+        ]),
+      ),
+    ),
+  );
+  if (r == null) return;
+  final x = b ?? Bookmark(page: page, cat: cat);
+  if (r == 'del') {
+    x.del = true;
+  } else {
+    x
+      ..cat = cat
+      ..note = note.text.trim();
+  }
+  await store.touchBookmark(x);
 }

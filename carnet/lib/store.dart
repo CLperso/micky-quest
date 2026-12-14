@@ -26,6 +26,7 @@ class Store extends ChangeNotifier {
   final Map<String, Guide> guides = {}; // page → calque
   final Map<String, Tracker> trackers = {};
   final Map<String, JEntry> journals = {};
+  final Map<String, Bookmark> bookmarks = {};
   /// Ce que le carnet a lu de l'écriture à la main, par page (« signe|texte » par ligne) : recherche, index, Micky.
   final Map<String, String> inkText = {};
   /// Appelé quand l'encre d'une page change (lecture en arrière-plan).
@@ -87,6 +88,7 @@ class Store extends ChangeNotifier {
         'itx': inkText,
         'trk': trackers.values.map((e) => e.toJson()).toList(),
         'jrn': journals.values.map((e) => e.toJson()).toList(),
+        'bm': bookmarks.values.map((e) => e.toJson()).toList(),
         'seeded': seeded.toList(),
         if (withImages) 'imgs': {for (final k in images.keys) k: {'d': images[k], 'mod': imageMod[k] ?? 0}},
         if (withImages) 'settings': settings.syncJson(),
@@ -121,6 +123,7 @@ class Store extends ChangeNotifier {
     }
     merge<Tracker>(trackers, _list(j, 'trk'), Tracker.fromJson, (e) => e.id, (e) => e.mod);
     merge<JEntry>(journals, _list(j, 'jrn'), JEntry.fromJson, (e) => e.id, (e) => e.mod);
+    merge<Bookmark>(bookmarks, _list(j, 'bm'), Bookmark.fromJson, (e) => e.id, (e) => e.mod);
     if (j['seeded'] is List) seeded.addAll((j['seeded'] as List).map((e) => '$e'));
     if (j['imgs'] is Map) {
       for (final e in (j['imgs'] as Map).entries) {
@@ -435,6 +438,17 @@ class Store extends ChangeNotifier {
         decos[dd.id] = dd;
       }
     }
+  }
+
+  // ---------- marque-pages ----------
+  List<Bookmark> pageBookmarks(String page) => bookmarks.values.where((b) => !b.del && b.page == page).toList()..sort((a, b) => a.id.compareTo(b.id));
+  List<Bookmark> get activeBookmarks => bookmarks.values.where((b) => !b.del).toList()..sort((a, b) => b.page.compareTo(a.page));
+  Map<String, dynamic>? bmCat(String id) => settings.bmCats.cast<Map<String, dynamic>?>().firstWhere((c) => c?['id'] == id, orElse: () => settings.bmCats.isEmpty ? null : settings.bmCats.first);
+
+  Future<void> touchBookmark(Bookmark b) async {
+    b.mod = nowMs();
+    bookmarks[b.id] = b;
+    await commit();
   }
 
   // ---------- journal ----------
