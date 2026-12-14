@@ -241,6 +241,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
 
   void _setTab(int i) => setState(() {
         if (i != tJournal) jrnOpen = false;
+        if (i == tLib && desk.mode != Mode.use) desk.setMode(Mode.use);
         tab = i;
         narrowPage = 0;
         desk.select('');
