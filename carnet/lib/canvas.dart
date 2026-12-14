@@ -1349,7 +1349,7 @@ class PostitSigns extends StatelessWidget {
           child: Row(children: [
             SizedBox(width: 18, height: 18, child: CustomPaint(painter: SignPainter(kind, ink))),
             const SizedBox(width: 8),
-            Text(t, style: hand(17, ink)),
+            Flexible(child: Text(t, maxLines: 1, overflow: TextOverflow.clip, style: hand(17, ink))),
           ]),
         );
     return SizedBox(
