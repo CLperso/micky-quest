@@ -261,7 +261,7 @@ class _EveningQuestionsState extends State<EveningQuestions> {
 // =====================================================================
 Future<void> manageTrackers(BuildContext context) async {
   final store = StoreScope.read(context);
-  final pal = Pal.byId(store.settings.theme);
+  final pal = Pal.byId(store.theme);
   await showModalBottomSheet(
     context: context,
     isScrollControlled: true,

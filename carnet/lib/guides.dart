@@ -48,7 +48,7 @@ class GuideLayer extends StatelessWidget {
     final store = StoreScope.of(context);
     final g = store.guide(page);
     if (g == null || !g.visible) return const SizedBox.shrink();
-    final pal = Pal.byId(store.settings.theme);
+    final pal = Pal.byId(store.theme);
     Widget child;
     switch (g.type) {
       case 'image':
@@ -201,7 +201,7 @@ class GuidePainter extends CustomPainter {
 /// Choisir et régler le calque de la page.
 Future<void> showGuideSheet(BuildContext context, String page) async {
   final store = StoreScope.read(context);
-  final pal = Pal.byId(store.settings.theme);
+  final pal = Pal.byId(store.theme);
   await showModalBottomSheet(
     context: context,
     isScrollControlled: true,

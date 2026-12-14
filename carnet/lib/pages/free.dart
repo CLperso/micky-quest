@@ -3,6 +3,7 @@ import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 
 import '../canvas.dart';
+import '../kit.dart';
 import '../model.dart';
 import '../store.dart';
 import '../theme.dart';
@@ -14,16 +15,18 @@ const freePapers = [('dots', 'Points'), ('grid', 'Quadrillé'), ('lines', 'Ligne
 class FreeIndex extends StatelessWidget {
   final String selected;
   final ValueChanged<String> onSelect;
-  const FreeIndex({super.key, required this.selected, required this.onSelect});
+  final String nb;
+  const FreeIndex({super.key, required this.selected, required this.onSelect, this.nb = 'pages'});
 
   @override
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
     final pal = palOf(context);
-    final pages = store.activeFree;
+    final pages = store.nbPages(nb);
+    final book = store.notebooks[nb];
     return SingleChildScrollView(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const PageTitle(id: 'pages', over: 'tout ce que je garde', title: 'Mes pages'),
+        PageTitle(id: 'pages.$nb', over: 'tout ce que je garde', title: book?.title ?? 'Mes pages'),
         Text('Chaque page s’écrit, se dessine, se décore (cadres, washi…) et continue vers le bas. Appui long : renommer, déplacer, supprimer.', style: body(11.5, pal.soft, w: FontWeight.w600)),
         const SizedBox(height: 14),
         Wrap(spacing: 12, runSpacing: 14, children: [
@@ -68,7 +71,7 @@ class FreeIndex extends StatelessWidget {
   }
 
   Future<void> _add(BuildContext context, Store store) async {
-    final pal = Pal.byId(store.settings.theme);
+    final pal = Pal.byId(store.theme);
     final paper = await showModalBottomSheet<String>(
       context: context,
       backgroundColor: pal.paper,
@@ -98,8 +101,10 @@ class FreeIndex extends StatelessWidget {
         ),
       ),
     );
-    if (paper == null) return;
-    final p = await store.addFreePage(paper: paper);
+    if (paper == null || !context.mounted) return;
+    final model = await pickModel(context, title: 'Un modèle ?');
+    final p = await store.addFreePage(paper: paper, nb: nb);
+    if (model != null && model.isNotEmpty) await applyModel(store, 'free:${p.id}', model);
     onSelect(p.id);
   }
 
@@ -111,6 +116,7 @@ class FreeIndex extends StatelessWidget {
           ListTile(leading: const Icon(Icons.edit_outlined), title: const Text('Renommer'), onTap: () => Navigator.pop(ctx, 'rename')),
           ListTile(leading: const Icon(Icons.arrow_back_rounded), title: const Text('Avancer'), onTap: () => Navigator.pop(ctx, 'up')),
           ListTile(leading: const Icon(Icons.arrow_forward_rounded), title: const Text('Reculer'), onTap: () => Navigator.pop(ctx, 'down')),
+          ListTile(leading: const Icon(Icons.drive_file_move_outline), title: const Text('Ranger dans un autre carnet'), onTap: () => Navigator.pop(ctx, 'move')),
           ListTile(leading: const Icon(Icons.delete_outline_rounded), title: const Text('Supprimer'), onTap: () => Navigator.pop(ctx, 'del')),
         ]),
       ),
@@ -128,6 +134,21 @@ class FreeIndex extends StatelessWidget {
         break;
       case 'down':
         await store.moveFree(p, 1);
+        break;
+      case 'move':
+        final books = store.activeNotebooks.where((n) => n.kind == 'pages' && n.id != p.nb).toList();
+        if (books.isEmpty) return;
+        final to = await showModalBottomSheet<String>(
+          context: context,
+          builder: (ctx) => SafeArea(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              for (final n in books) ListTile(leading: Icon(Icons.book_rounded, color: Color(n.color)), title: Text(n.title), onTap: () => Navigator.pop(ctx, n.id)),
+            ]),
+          ),
+        );
+        if (to == null) return;
+        p.nb = to;
+        await store.touchFree(p);
         break;
       case 'del':
         p.del = true;

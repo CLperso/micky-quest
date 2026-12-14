@@ -272,6 +272,33 @@ class Bookmark {
   Map<String, dynamic> toJson() => {'id': id, 'page': page, 'cat': cat, 'note': note, 'mod': mod, 'del': del};
 }
 
+/// Un carnet : l'agenda, un journal, ou un carnet de pages (voyage, thèse…).
+class Notebook {
+  String id;
+  String title, sub;
+  String kind; // agenda, journal, pages
+  int color; // couverture
+  String theme; // palette du carnet ('' = celle de « Mon style »)
+  double order;
+  int mod;
+  bool del;
+  Notebook({String? id, required this.title, this.sub = '', this.kind = 'pages', this.color = 0xFFB79E86, this.theme = '', double? order, int? mod, this.del = false})
+      : id = id ?? newId(),
+        order = order ?? nowMs().toDouble(),
+        mod = mod ?? nowMs();
+  factory Notebook.fromJson(Map<String, dynamic> j) => Notebook(
+      id: _s(j['id']),
+      title: _s(j['title']),
+      sub: _s(j['sub']),
+      kind: _s(j['kind'], 'pages'),
+      color: _i(j['color'], 0xFFB79E86),
+      theme: _s(j['theme']),
+      order: _d(j['order']),
+      mod: _i(j['mod']),
+      del: _b(j['del']));
+  Map<String, dynamic> toJson() => {'id': id, 'title': title, 'sub': sub, 'kind': kind, 'color': color, 'theme': theme, 'order': order, 'mod': mod, 'del': del};
+}
+
 class Goal {
   String id;
   String title;
@@ -496,17 +523,18 @@ class FreePage {
   String title;
   String paper; // dots, grid, lines, plain
   int sheets; // la page continue vers le bas : nombre de feuilles
+  String nb; // carnet
   double order;
   int mod;
   bool del;
-  FreePage({String? id, this.title = '', this.paper = 'dots', this.sheets = 1, double? order, int? mod, this.del = false})
+  FreePage({String? id, this.title = '', this.paper = 'dots', this.sheets = 1, this.nb = 'pages', double? order, int? mod, this.del = false})
       : id = id ?? newId(),
         order = order ?? nowMs().toDouble(),
         mod = mod ?? nowMs();
 
   factory FreePage.fromJson(Map<String, dynamic> j) =>
-      FreePage(id: _s(j['id']), title: _s(j['title']), paper: _s(j['paper'], 'dots'), sheets: _i(j['sh'], 1), order: _d(j['order']), mod: _i(j['mod']), del: _b(j['del']));
-  Map<String, dynamic> toJson() => {'id': id, 'title': title, 'paper': paper, 'sh': sheets, 'order': order, 'mod': mod, 'del': del};
+      FreePage(id: _s(j['id']), title: _s(j['title']), paper: _s(j['paper'], 'dots'), sheets: _i(j['sh'], 1), nb: _s(j['nb'], 'pages'), order: _d(j['order']), mod: _i(j['mod']), del: _b(j['del']));
+  Map<String, dynamic> toJson() => {'id': id, 'title': title, 'paper': paper, 'sh': sheets, 'nb': nb, 'order': order, 'mod': mod, 'del': del};
 }
 
 /// L'encre d'une page.

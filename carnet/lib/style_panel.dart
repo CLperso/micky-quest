@@ -5,7 +5,7 @@ import 'pages/free.dart';
 import 'store.dart';
 import 'theme.dart';
 
-/// « Mon style » : ambiance, papier, titres, niveau de déco, couverture, ton de Micky.
+/// « Mon style » : ambiance, papier, titres, niveau de déco, couverture et marque-pages.
 class StylePanel extends StatelessWidget {
   final VoidCallback onClose;
   const StylePanel({super.key, required this.onClose});
@@ -209,19 +209,6 @@ class StylePanel extends StatelessWidget {
                 },
                 child: const Text('Remettre tous les textes par défaut'),
               ),
-            lab('Micky, entre amie et coach'),
-            StatefulBuilder(
-              builder: (context, setS) => Slider(
-                value: st.mickyCoach.clamp(0, 1),
-                onChanged: (v) => setS(() => st.mickyCoach = v),
-                onChangeEnd: (_) => save(),
-              ),
-            ),
-            Row(children: [
-              Text('amie', style: body(11, pal.soft)),
-              const Spacer(),
-              Text('coach', style: body(11, pal.soft)),
-            ]),
             lab('Marque-pages · mon code couleur'),
             for (final c in st.bmCats)
               Row(children: [

@@ -68,7 +68,7 @@ class DayMorning extends StatelessWidget {
   /// Trier sans culpabilité : aujourd'hui, plus tard, ou on laisse tomber.
   Future<void> _triage(BuildContext context, List<Entry> list, String title) async {
     final store = StoreScope.read(context);
-    final pal = Pal.byId(store.settings.theme);
+    final pal = Pal.byId(store.theme);
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,

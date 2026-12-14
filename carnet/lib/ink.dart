@@ -815,7 +815,7 @@ class _InkLayerState extends State<InkLayer> {
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
     final desk = DeskScope.of(context);
-    final pal = Pal.byId(store.settings.theme);
+    final pal = Pal.byId(store.theme);
     final strokes = store.inks[widget.pageKey]?.strokes ?? const <Stroke>[];
     Stroke? preview = _cur;
     if (_shapeA != null && _shapeB != null) {
@@ -862,7 +862,7 @@ class _SelBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
     final desk = DeskScope.of(context);
-    final pal = Pal.byId(store.settings.theme);
+    final pal = Pal.byId(store.theme);
     Widget b(IconData i, String tip, VoidCallback f) => IconButton(tooltip: tip, onPressed: f, icon: Icon(i, size: 20, color: Colors.white), visualDensity: VisualDensity.compact);
     return Material(
       color: pal.ink.withValues(alpha: 0.9),
@@ -909,7 +909,7 @@ class PenBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
     final desk = DeskScope.of(context);
-    final pal = Pal.byId(store.settings.theme);
+    final pal = Pal.byId(store.theme);
     Widget pen(Nib n) {
       final on = desk.tool == n.id;
       return Tooltip(

@@ -54,7 +54,7 @@ class _DayStripState extends State<DayStrip> {
   @override
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
-    final pal = Pal.byId(store.settings.theme);
+    final pal = Pal.byId(store.theme);
     final today = dateOnly(DateTime.now());
     return Row(children: [
       Padding(
@@ -126,7 +126,7 @@ class _DayStripState extends State<DayStrip> {
 // =====================================================================
 Future<void> showIndex(BuildContext context, {required void Function(String day) onOpenDay, required void Function(String pageId) onOpenPage, void Function(String pageKey)? onOpenKey}) async {
   final store = StoreScope.read(context);
-  final pal = Pal.byId(store.settings.theme);
+  final pal = Pal.byId(store.theme);
   await showModalBottomSheet(
     context: context,
     isScrollControlled: true,
@@ -173,7 +173,7 @@ class _IndexSheetState extends State<_IndexSheet> {
   @override
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
-    final pal = Pal.byId(store.settings.theme);
+    final pal = Pal.byId(store.theme);
     final q = _q.trim().toLowerCase();
 
     // jours qui ont quelque chose (encre, lignes, suivis)

@@ -12,7 +12,7 @@ class CoverPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
-    final pal = Pal.byId(store.settings.theme);
+    final pal = Pal.byId(store.theme);
     final st = store.settings;
     final base = coverStyles[st.coverStyle] ?? pal.cover;
     final dark = base.computeLuminance() < 0.25;

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'canvas.dart';
+import 'kit.dart';
 import 'model.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -16,8 +17,9 @@ class Atelier extends StatefulWidget {
 }
 
 class _AtelierState extends State<Atelier> {
-  int _tab = 0;
-  static const _tabs = ['Washi', 'Stickers', 'Cadres', 'Texte', 'Papier', 'Favoris'];
+  int _tab = 6;
+  static const _tabs = ['Washi', 'Stickers', 'Cadres', 'Texte', 'Papier', 'Favoris', 'Modèles'];
+  static const _order = [6, 1, 0, 2, 3, 4, 5];
 
   String _page(Desk desk) => desk.focusPage;
 
@@ -34,7 +36,7 @@ class _AtelierState extends State<Atelier> {
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
     final desk = DeskScope.of(context);
-    final pal = Pal.byId(store.settings.theme);
+    final pal = Pal.byId(store.theme);
     final page = _page(desk);
 
     Widget section(String t) => Padding(
@@ -71,6 +73,16 @@ class _AtelierState extends State<Atelier> {
       case 1:
         final mine = store.images.keys.toList();
         content = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          for (final e in stickerKits.entries) ...[
+            section(e.key),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final it in e.value)
+                GestureDetector(
+                  onTap: () => _place(store, desk, kitDeco(it, pal, page)),
+                  child: Container(padding: const EdgeInsets.all(4), decoration: BoxDecoration(color: pal.paper, borderRadius: BorderRadius.circular(8)), child: kitThumb(it, pal)),
+                ),
+            ]),
+          ],
           section('Micky'),
           Wrap(spacing: 8, runSpacing: 8, children: [
             for (var i = 1; i <= 38; i++)
@@ -236,7 +248,7 @@ class _AtelierState extends State<Atelier> {
             for (final t in Pal.all)
               ChoiceChip(
                 label: Text(t.name),
-                selected: store.settings.theme == t.id,
+                selected: store.theme == t.id,
                 onSelected: (_) async {
                   store.settings.theme = t.id;
                   await store.setPaper('default', color: 0);
@@ -244,6 +256,63 @@ class _AtelierState extends State<Atelier> {
                 },
               ),
           ]),
+        ]);
+        break;
+      case 6:
+        content = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          section('Modèles de page'),
+          Text('Pose un modèle sur la page touchée : titres, cadres, bocal, grilles… tout reste modifiable.', style: body(12, pal.soft)),
+          const SizedBox(height: 8),
+          Wrap(spacing: 10, runSpacing: 12, children: [
+            for (final m in pageModels.where((m) => m.id != 'libre'))
+              GestureDetector(
+                onTap: () async {
+                  if (page.isEmpty) return;
+                  await applyModel(store, page, m.build(pal));
+                },
+                child: SizedBox(
+                  width: 84,
+                  child: Column(children: [
+                    Container(
+                      width: 84,
+                      height: 120,
+                      decoration: BoxDecoration(borderRadius: BorderRadius.circular(6), border: Border.all(color: pal.line)),
+                      child: ClipRRect(borderRadius: BorderRadius.circular(6), child: ModelPreview(items: m.build(pal), paper: pal.paper)),
+                    ),
+                    Text(m.name, textAlign: TextAlign.center, style: body(11, pal.ink)),
+                  ]),
+                ),
+              ),
+            for (final t in store.pageTemplates)
+              GestureDetector(
+                onTap: () => page.isEmpty ? null : store.applyTemplate(t, page),
+                onLongPress: () => store.deleteTemplate(t),
+                child: SizedBox(
+                  width: 84,
+                  child: Column(children: [
+                    Container(
+                      width: 84,
+                      height: 120,
+                      decoration: BoxDecoration(borderRadius: BorderRadius.circular(6), border: Border.all(color: pal.acc)),
+                      child: ClipRRect(borderRadius: BorderRadius.circular(6), child: ModelPreview(items: t.items.map((e) => Deco.fromJson(e)).toList(), paper: pal.paper)),
+                    ),
+                    Text(t.name, textAlign: TextAlign.center, style: body(11, pal.ink)),
+                  ]),
+                ),
+              ),
+          ]),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: page.isEmpty
+                ? null
+                : () async {
+                    final n = await askText(context, 'Nom de mon modèle', hint: 'Ma page gratitude');
+                    if (n == null || n.isEmpty) return;
+                    await store.saveTemplate(n, page);
+                  },
+            icon: const Icon(Icons.bookmark_add_outlined),
+            label: const Text('Enregistrer cette page comme modèle'),
+          ),
         ]);
         break;
       default:
@@ -299,7 +368,7 @@ class _AtelierState extends State<Atelier> {
         SizedBox(
           height: 48,
           child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 8), children: [
-            for (var i = 0; i < _tabs.length; i++)
+            for (final i in _order)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 8),
                 child: ChoiceChip(label: Text(_tabs[i]), selected: _tab == i, onSelected: (_) => setState(() => _tab = i)),

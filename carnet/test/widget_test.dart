@@ -1,4 +1,6 @@
 import 'package:carnet_micky/ink.dart';
+import 'package:carnet_micky/kit.dart';
+import 'package:carnet_micky/theme.dart';
 import 'package:carnet_micky/main.dart';
 import 'package:carnet_micky/model.dart';
 import 'package:carnet_micky/store.dart';
@@ -43,14 +45,20 @@ void main() {
     await tester.pumpAndSettle(const Duration(milliseconds: 100));
     await tester.tap(find.text('Couverture').first);
     await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.text('Mes pages').first);
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.text('Jour').first);
-    await tester.pump(const Duration(milliseconds: 300));
+    Future<void> open(String book) async {
+      await tester.tap(find.text('Bibliothèque').first);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text(book).first);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Ouvrir'));
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    await open('Mes pages');
     expect(find.text('Index'), findsWidgets);
-    await tester.tap(find.text('Journal').first);
-    await tester.pump(const Duration(milliseconds: 300));
+    await open('Journal');
     expect(find.text('Mon journal'), findsOneWidget);
+    await open('Agenda');
     await tester.tap(find.text('Suivis').first);
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.byTooltip('Mon style'));
@@ -68,6 +76,25 @@ void main() {
     }
     final dot = Stroke(color: 0xFF000000, width: 4, pts: [5, 5, 0.5]);
     expect(strokeOutline(dot).getBounds().width, greaterThan(1));
+  });
+
+  testWidgets('les modèles et les kits se dessinent', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1400, 1000));
+    final store = Store();
+    await tester.runAsync(() => store.load());
+    final pal = Pal.byId('automne');
+    await tester.pumpWidget(StoreScope(
+        store: store,
+        child: MaterialApp(
+            home: SingleChildScrollView(
+                child: Wrap(children: [
+          for (final m in pageModels) SizedBox(width: 120, height: 172, child: ModelPreview(items: m.build(pal), paper: pal.paper)),
+          for (final k in stickerKits.values.expand((e) => e)) kitThumb(k, pal),
+        ])))));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.takeException(), isNull);
+    await applyModel(store, 'free:x', pageModels[1].build(pal));
+    expect(store.pageDecos('free:x').length, greaterThan(3));
   });
 
   test('les formes donnent des points', () {

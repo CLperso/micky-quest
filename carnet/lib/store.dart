@@ -27,6 +27,10 @@ class Store extends ChangeNotifier {
   final Map<String, Tracker> trackers = {};
   final Map<String, JEntry> journals = {};
   final Map<String, Bookmark> bookmarks = {};
+  final Map<String, Notebook> notebooks = {};
+  /// Palette du carnet ouvert (non enregistrée) ; sinon celle de « Mon style ».
+  String themeOverride = '';
+  String get theme => themeOverride.isNotEmpty ? themeOverride : settings.theme;
   /// Ce que le carnet a lu de l'écriture à la main, par page (« signe|texte » par ligne) : recherche, index, Micky.
   final Map<String, String> inkText = {};
   /// Appelé quand l'encre d'une page change (lecture en arrière-plan).
@@ -60,6 +64,7 @@ class Store extends ChangeNotifier {
     if (trackers.isEmpty) _seedTrackers();
     trackers['anxiety']?.low = true;
     _migrateColls();
+    _seedNotebooks();
   }
 
   void _seed() {
@@ -89,6 +94,7 @@ class Store extends ChangeNotifier {
         'trk': trackers.values.map((e) => e.toJson()).toList(),
         'jrn': journals.values.map((e) => e.toJson()).toList(),
         'bm': bookmarks.values.map((e) => e.toJson()).toList(),
+        'nbk': notebooks.values.map((e) => e.toJson()).toList(),
         'seeded': seeded.toList(),
         if (withImages) 'imgs': {for (final k in images.keys) k: {'d': images[k], 'mod': imageMod[k] ?? 0}},
         if (withImages) 'settings': settings.syncJson(),
@@ -124,6 +130,7 @@ class Store extends ChangeNotifier {
     merge<Tracker>(trackers, _list(j, 'trk'), Tracker.fromJson, (e) => e.id, (e) => e.mod);
     merge<JEntry>(journals, _list(j, 'jrn'), JEntry.fromJson, (e) => e.id, (e) => e.mod);
     merge<Bookmark>(bookmarks, _list(j, 'bm'), Bookmark.fromJson, (e) => e.id, (e) => e.mod);
+    merge<Notebook>(notebooks, _list(j, 'nbk'), Notebook.fromJson, (e) => e.id, (e) => e.mod);
     if (j['seeded'] is List) seeded.addAll((j['seeded'] as List).map((e) => '$e'));
     if (j['imgs'] is Map) {
       for (final e in (j['imgs'] as Map).entries) {
@@ -440,6 +447,26 @@ class Store extends ChangeNotifier {
     }
   }
 
+  // ---------- carnets ----------
+  void _seedNotebooks() {
+    for (final n in [
+      Notebook(id: 'agenda', title: 'Agenda', sub: '${DateTime.now().year}', kind: 'agenda', color: 0xFFC07A55, order: 1, mod: 1),
+      Notebook(id: 'journal', title: 'Journal', sub: 'privé', kind: 'journal', color: 0xFF9CA88A, order: 2, mod: 1),
+      Notebook(id: 'pages', title: 'Mes pages', sub: 'idées & listes', kind: 'pages', color: 0xFFB79E86, order: 3, mod: 1),
+    ]) {
+      notebooks.putIfAbsent(n.id, () => n);
+    }
+  }
+
+  List<Notebook> get activeNotebooks => notebooks.values.where((n) => !n.del).toList()..sort((a, b) => a.order.compareTo(b.order));
+  List<FreePage> nbPages(String nb) => activeFree.where((p) => p.nb == nb).toList();
+
+  Future<void> touchNotebook(Notebook n) async {
+    n.mod = nowMs();
+    notebooks[n.id] = n;
+    await commit();
+  }
+
   // ---------- marque-pages ----------
   List<Bookmark> pageBookmarks(String page) => bookmarks.values.where((b) => !b.del && b.page == page).toList()..sort((a, b) => a.id.compareTo(b.id));
   List<Bookmark> get activeBookmarks => bookmarks.values.where((b) => !b.del).toList()..sort((a, b) => b.page.compareTo(a.page));
@@ -627,8 +654,8 @@ class Store extends ChangeNotifier {
   // ---------- pages libres ----------
   List<FreePage> get activeFree => freePages.values.where((p) => !p.del).toList()..sort((a, b) => a.order.compareTo(b.order));
 
-  Future<FreePage> addFreePage({String title = '', String paper = 'dots'}) async {
-    final p = FreePage(title: title, paper: paper);
+  Future<FreePage> addFreePage({String title = '', String paper = 'dots', String nb = 'pages'}) async {
+    final p = FreePage(title: title, paper: paper, nb: nb);
     freePages[p.id] = p;
     await setPaper('free:${p.id}', pattern: paper);
     return p;

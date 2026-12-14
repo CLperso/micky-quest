@@ -8,7 +8,7 @@ import 'model.dart';
 import 'store.dart';
 import 'theme.dart';
 
-Pal palOf(BuildContext c) => Pal.byId(StoreScope.of(c).settings.theme);
+Pal palOf(BuildContext c) => Pal.byId(StoreScope.of(c).theme);
 
 /// Remplace {jour} {n} {mois} {annee} {semaine}… par leur valeur.
 String fillVars(String t, Map<String, String> vars) => t.replaceAllMapped(RegExp(r'\{(\w+)\}'), (m) => vars[m[1]] ?? m[0]!);
@@ -773,7 +773,7 @@ Future<void> entryMenu(BuildContext context, Entry e) async {
   final now = DateTime.now();
   final today = dayKey(now);
   final tomorrow = dayKey(now.add(const Duration(days: 1)));
-  final pal = Pal.byId(store.settings.theme);
+  final pal = Pal.byId(store.theme);
   final months = [for (var i = 0; i < 7; i++) monthKey(DateTime(now.year, now.month + i, 1))];
   final r = await showModalBottomSheet<String>(
     context: context,

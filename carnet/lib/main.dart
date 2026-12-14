@@ -11,11 +11,11 @@ import 'atelier.dart';
 import 'canvas.dart';
 import 'index.dart';
 import 'ink.dart';
-import 'micky.dart';
 import 'model.dart';
 import 'pages/cover.dart';
 import 'pages/day.dart';
 import 'pages/free.dart';
+import 'pages/shelf.dart';
 import 'pages/future.dart';
 import 'pages/goals.dart';
 import 'pages/journal.dart';
@@ -60,7 +60,7 @@ class CarnetApp extends StatelessWidget {
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
     gCustomPal = Pal.custom(store.settings.customPal);
-    final pal = Pal.byId(store.settings.theme);
+    final pal = Pal.byId(store.theme);
     gTitleStyle = store.settings.titleStyle;
     return MaterialApp(
       title: 'Carnet Micky',
@@ -79,10 +79,17 @@ class CarnetApp extends StatelessWidget {
 }
 
 // onglets de l'agenda
-const tCover = 0, tDay = 1, tWeek = 2, tMonth = 3, tFuture = 4, tGoals = 5, tColls = 6, tPages = 7, tTrack = 8, tJournal = 9;
-const tabNames = ['Couverture', 'Jour', 'Semaine', 'Mois', 'Futur', 'Objectifs', 'Collections', 'Mes pages', 'Suivis', 'Journal'];
+const tCover = 0, tDay = 1, tWeek = 2, tMonth = 3, tFuture = 4, tGoals = 5, tColls = 6, tPages = 7, tTrack = 8, tJournal = 9, tLib = 10;
+const tabNames = ['Couverture', 'Jour', 'Semaine', 'Mois', 'Futur', 'Objectifs', 'Collections', 'Pages', 'Suivis', 'Journal', 'Bibliothèque'];
 // ordre d'affichage (les collections vivent maintenant dans « Mes pages »)
 const tabOrder = [tCover, tDay, tWeek, tMonth, tTrack, tJournal, tPages, tGoals, tFuture];
+
+/// Les onglets du carnet ouvert.
+List<int> tabsFor(String kind) => switch (kind) {
+      'agenda' => [tLib, tCover, tDay, tWeek, tMonth, tFuture, tTrack, tGoals],
+      'journal' => [tLib, tCover, tJournal],
+      _ => [tLib, tCover, tPages],
+    };
 bool dayTab(int t) => t == tDay || t == tTrack || t == tJournal;
 
 class Shell extends StatefulWidget {
@@ -93,7 +100,9 @@ class Shell extends StatefulWidget {
 
 class _ShellState extends State<Shell> with WidgetsBindingObserver {
   final desk = Desk();
-  int tab = tCover; // le carnet s'ouvre sur sa couverture
+  int tab = tLib; // on arrive dans la bibliothèque
+  String nbId = 'agenda'; // carnet ouvert
+  String shelfSel = 'agenda';
   DateTime day = dateOnly(DateTime.now());
   DateTime monday = mondayOf(DateTime.now());
   DateTime month = DateTime(DateTime.now().year, DateTime.now().month, 1);
@@ -102,7 +111,6 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   String freeSel = '';
   int narrowPage = 0;
   bool styleOpen = false;
-  bool mickyOpen = false;
   bool flowersMonth = false;
   bool jrnOpen = false; // journal déverrouillé
   int _swipeDir = 0;
@@ -170,28 +178,57 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     if (mounted) setState(() => _syncMsg = err);
   }
 
+  String get jrnPrefix => nbId == 'journal' || nbId == 'agenda' || nbId == 'pages' ? 'jrn' : 'jrn.$nbId';
+
+  /// Ouvrir un carnet de la bibliothèque.
+  void _openNb(String id) {
+    final store = StoreScope.read(context);
+    final n = store.notebooks[id];
+    if (n == null) return;
+    setState(() {
+      nbId = id;
+      shelfSel = id;
+      store.themeOverride = n.theme;
+      jrnOpen = false;
+      tab = switch (n.kind) { 'agenda' => tDay, 'journal' => tJournal, _ => tPages };
+      if (n.kind == 'agenda') day = dateOnly(DateTime.now());
+      narrowPage = 0;
+    });
+  }
+
   /// Aller à une page d'après sa clé (marque-pages).
   void goToPage(String key) {
+    final store0 = StoreScope.read(context);
     final p = key.split(':');
     if (p.length < 2) return;
     setState(() {
       switch (p[0]) {
         case 'day':
-        case 'jrn':
         case 'track':
+          nbId = 'agenda';
           day = parseDay(p[1]);
-          tab = p[0] == 'day' ? tDay : (p[0] == 'jrn' ? tJournal : tTrack);
+          tab = p[0] == 'day' ? tDay : tTrack;
           narrowPage = key.endsWith(':R') ? 1 : 0;
         case 'week':
+          nbId = 'agenda';
           day = parseDay(p[1]);
           tab = tWeek;
         case 'month':
+          nbId = 'agenda';
           day = parseDay('${p[1]}-01');
           tab = tMonth;
         case 'free':
+          nbId = store0.freePages[p[1]]?.nb ?? 'pages';
           tab = tPages;
           freeSel = p[1];
           narrowPage = 1;
+        default:
+          if (p[0].startsWith('jrn')) {
+            nbId = p[0] == 'jrn' ? 'journal' : p[0].substring(4);
+            day = parseDay(p[1]);
+            tab = tJournal;
+            narrowPage = key.endsWith(':R') ? 1 : 0;
+          }
       }
     });
   }
@@ -212,7 +249,13 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
 
   (String, Widget, String, Widget?, String, String) _spread(Store store) {
     switch (tab) {
+      case tLib:
+        return ('lib:L', Shelf(selected: shelfSel, onSelect: (id) => setState(() {
+              shelfSel = id;
+              narrowPage = 1;
+            }), onOpen: _openNb), 'lib:R', NotebookDetail(id: shelfSel, onOpen: _openNb, onDeleted: () => setState(() => shelfSel = 'agenda')), 'Carnets', 'Ce carnet');
       case tCover:
+        if (nbId != 'agenda') return ('cover:$nbId', NotebookCover(id: nbId), '', null, 'Couverture', '');
         return ('cover', const CoverPage(), '', null, 'Couverture', '');
       case tWeek:
         final k = dayKey(monday);
@@ -253,11 +296,12 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           'Collection'
         );
       case tPages:
-        final free = store.activeFree;
+        final free = store.nbPages(nbId);
         final sel = free.any((p) => p.id == freeSel) ? freeSel : (free.isEmpty ? '' : free.first.id);
         return (
           'pages:L',
           FreeIndex(
+              nb: nbId,
               selected: sel,
               onSelect: (id) => setState(() {
                     freeSel = id;
@@ -281,7 +325,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         );
       case tJournal:
         final k = dayKey(day);
-        return ('jrn:$k:L', JournalPage(day: k, left: true), 'jrn:$k:R', JournalPage(day: k, left: false), 'Gauche', 'Droite');
+        final jp = jrnPrefix;
+        return ('$jp:$k:L', JournalPage(day: k, left: true), '$jp:$k:R', JournalPage(day: k, left: false), 'Gauche', 'Droite');
       default:
         final k = dayKey(day);
         return ('day:$k:L', DayFreeL(day: k), 'day:$k:R', DayFreeR(day: k), 'Matin', 'Soir');
@@ -394,7 +439,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
-    final pal = Pal.byId(store.settings.theme);
+    store.themeOverride = store.notebooks[tab == tLib ? shelfSel : nbId]?.theme ?? '';
+    final pal = Pal.byId(store.theme);
     final (lk, lw, rk, rw, ln, rn) = _spread(store);
     if (desk.focusPage != lk && desk.focusPage != rk) desk.focusPage = lk;
     final android = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
@@ -449,27 +495,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           ]),
         ),
         const SizedBox(width: 6),
-        Tooltip(
-          message: 'Parler à Micky',
-          child: InkWell(
-            borderRadius: BorderRadius.circular(999),
-            onTap: () => setState(() {
-              mickyOpen = !mickyOpen;
-              if (mickyOpen) styleOpen = false;
-            }),
-            child: Container(
-              padding: const EdgeInsets.all(2),
-              decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: mickyOpen ? pal.acc : Colors.transparent, width: 2)),
-              child: const MickyAvatar(size: 34),
-            ),
-          ),
-        ),
         IconButton(
           tooltip: 'Mon style',
-          onPressed: () => setState(() {
-            styleOpen = !styleOpen;
-            if (styleOpen) mickyOpen = false;
-          }),
+          onPressed: () => setState(() => styleOpen = !styleOpen),
           icon: Icon(Icons.palette_outlined, color: styleOpen ? pal.acc : pal.soft),
         ),
         IconButton(
@@ -515,7 +543,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             },
             child: Scaffold(
             backgroundColor: pal.desk,
-            floatingActionButton: desk.mode == Mode.use && !styleOpen && !mickyOpen
+            floatingActionButton: desk.mode == Mode.use && !styleOpen
                 ? FloatingActionButton(
                     tooltip: 'Noter vite (Ctrl + K)',
                     backgroundColor: pal.acc,
@@ -532,13 +560,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                     final wide = box.maxWidth >= 900;
                     final side = desk.mode == Mode.deco
                         ? const Atelier()
-                        : mickyOpen
-                            ? MickyPanel(
-                                onClose: () => setState(() => mickyOpen = false),
-                                onSettings: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsScreen())),
-                              )
-                            : (styleOpen ? StylePanel(onClose: () => setState(() => styleOpen = false)) : null);
-                    final sideW = side is MickyPanel ? 420.0 : 340.0;
+                        : (styleOpen ? StylePanel(onClose: () => setState(() => styleOpen = false)) : null);
+                    const sideW = 340.0;
                     final locked = tab == tJournal && !jrnOpen;
                     final Widget planner0 = _Planner(
                       wide: wide,
@@ -549,7 +572,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                       strip: dayTab(tab) && !locked
                           ? DayStrip(
                               day: day,
-                              pagePrefix: tab == tJournal ? 'jrn' : (tab == tTrack ? 'track' : 'day'),
+                              pagePrefix: tab == tJournal ? jrnPrefix : (tab == tTrack ? 'track' : 'day'),
                               onPick: (d) => setState(() {
                                 _swipeDir = d.isAfter(day) ? 1 : -1;
                                 day = d;
@@ -562,6 +585,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                             )
                           : null,
                       tab: tab,
+                      order: tabsFor(store.notebooks[nbId]?.kind ?? 'agenda'),
+                      nbTitleKey: nbId,
                       month: month.month,
                       onTab: _setTab,
                       onMonth: (m) => setState(() {
@@ -603,7 +628,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                     }
                     return Column(children: [
                       Expanded(child: planner),
-                      if (side != null) SizedBox(height: side is MickyPanel ? 460 : 320, child: side),
+                      if (side != null) SizedBox(height: 320, child: side),
                     ]);
                   }),
                 ),
@@ -626,6 +651,8 @@ class _Planner extends StatelessWidget {
   final int swipeDir;
   final ValueChanged<int>? onSwipe;
   final int tab, month;
+  final List<int> order;
+  final String nbTitleKey;
   final ValueChanged<int> onTab, onMonth;
   final Widget left;
   final Widget? right;
@@ -642,6 +669,8 @@ class _Planner extends StatelessWidget {
       this.swipeDir = 0,
       this.onSwipe,
       required this.tab,
+      this.order = tabOrder,
+      this.nbTitleKey = '',
       required this.month,
       required this.onTab,
       required this.onMonth,
@@ -657,7 +686,7 @@ class _Planner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
-    final pal = Pal.byId(store.settings.theme);
+    final pal = Pal.byId(store.theme);
     final coverColor = coverStyles[store.settings.coverStyle] ?? pal.cover;
     final tabs = pal.tabs;
     final sideW = wide ? 34.0 : 0.0;
@@ -665,7 +694,7 @@ class _Planner extends StatelessWidget {
     final topTabs = SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-        for (final i in tabOrder)
+        for (final i in order)
           GestureDetector(
             onTap: () => onTab(i),
             child: AnimatedContainer(
@@ -673,10 +702,10 @@ class _Planner extends StatelessWidget {
               margin: const EdgeInsets.only(right: 4),
               padding: EdgeInsets.fromLTRB(14, tab == i ? 10 : 6, 14, 8),
               decoration: BoxDecoration(
-                color: (i == tCover ? coverColor : tabs[(tabOrder.indexOf(i) - 1) % tabs.length]).withValues(alpha: tab == i ? 1 : 0.8),
+                color: (i == tCover ? coverColor : (i == tLib ? pal.card : tabs[(order.indexOf(i) - 2) % tabs.length])).withValues(alpha: tab == i ? 1 : 0.8),
                 borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
               ),
-              child: Text(tabNames[i], style: body(12, pal.dark ? Colors.white : pal.ink, w: FontWeight.w800)),
+              child: Text(i == tCover ? (StoreScope.of(context).notebooks[nbTitleKey]?.title ?? tabNames[i]) : tabNames[i], style: body(12, pal.dark ? Colors.white : pal.ink, w: FontWeight.w800)),
             ),
           ),
       ]),
@@ -804,7 +833,7 @@ class _Spiral extends StatelessWidget {
   const _Spiral();
   @override
   Widget build(BuildContext context) {
-    final pal = Pal.byId(StoreScope.of(context).settings.theme);
+    final pal = Pal.byId(StoreScope.of(context).theme);
     return SizedBox(
       width: 40,
       child: LayoutBuilder(builder: (context, box) {
@@ -830,7 +859,7 @@ class _Spiral extends StatelessWidget {
 /// Noter vite : une ligne, Entrée, rangée où il faut. Rien d'obligatoire.
 Future<void> quickCapture(BuildContext context) async {
   final store = StoreScope.read(context);
-  final pal = Pal.byId(store.settings.theme);
+  final pal = Pal.byId(store.theme);
   final c = TextEditingController();
   final now = DateTime.now();
   var when = dayKey(now);
@@ -919,13 +948,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
-    final pal = Pal.byId(store.settings.theme);
+    final pal = Pal.byId(store.theme);
     return Scaffold(
       backgroundColor: pal.paper,
       appBar: AppBar(title: const Text('Réglages'), backgroundColor: pal.paper),
       body: ListView(padding: const EdgeInsets.all(20), children: [
-        const MickySettings(),
-        const SizedBox(height: 18),
         Label('Habitudes suivies au feu de camp', pal.soft),
         for (final h in store.activeHabits)
           ListTile(
@@ -1032,7 +1059,7 @@ class _ErrorLogState extends State<ErrorLog> {
 
   @override
   Widget build(BuildContext context) {
-    final pal = Pal.byId(StoreScope.of(context).settings.theme);
+    final pal = Pal.byId(StoreScope.of(context).theme);
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       const SizedBox(height: 20),
       Label('Journal des erreurs', pal.soft),

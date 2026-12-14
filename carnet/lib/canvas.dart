@@ -8,6 +8,7 @@ import 'package:google_mlkit_digital_ink_recognition/google_mlkit_digital_ink_re
 
 import 'guides.dart';
 import 'ink.dart';
+import 'kit.dart';
 import 'model.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -195,7 +196,7 @@ class _PageSheetState extends State<PageSheet> {
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
     final desk = DeskScope.of(context);
-    final pal = Pal.byId(store.settings.theme);
+    final pal = Pal.byId(store.theme);
     final paper = store.paper(widget.pageKey);
     final decos = store.pageDecos(widget.pageKey);
     final focused = desk.focusPage == widget.pageKey && desk.mode != Mode.use;
@@ -744,7 +745,7 @@ Widget renderDeco(Deco d, Store store) {
     case 'emoji':
       return FittedBox(child: Text((s['emoji'] as String?) ?? '⭐', style: const TextStyle(fontSize: 120)));
     case 'doodle':
-      return CustomPaint(size: Size(d.w, d.h), painter: DoodlePainter((s['kind'] as String?) ?? 'etincelle', Pal.byId(store.settings.theme), (s['color'] as num?)?.toInt()));
+      return CustomPaint(size: Size(d.w, d.h), painter: DoodlePainter((s['kind'] as String?) ?? 'etincelle', Pal.byId(store.theme), (s['color'] as num?)?.toInt()));
     case 'text':
       final bg = s['bg'] as num?;
       return Container(
@@ -753,9 +754,18 @@ Widget renderDeco(Deco d, Store store) {
         alignment: Alignment.center,
         child: FittedBox(
           child: Text((s['text'] as String?) ?? 'Titre',
-              style: (s['font'] == 'title' ? titleFont(60, Color(col('color', 0xFF3B3346))) : hand(70, Color(col('color', 0xFF3B3346))))),
+              style: switch (s['font']) {
+                'title' => titleFont(60, Color(col('color', 0xFF3B3346))),
+                'script' => script(70, Color(col('color', 0xFF3B3346))),
+                'caps' => body(40, Color(col('color', 0xFF3B3346)), w: FontWeight.w800).copyWith(letterSpacing: 8),
+                _ => hand(70, Color(col('color', 0xFF3B3346))),
+              }),
         ),
       );
+    case 'shape':
+      return CustomPaint(size: Size(d.w, d.h), painter: ShapePainter((s['k'] as String?) ?? 'lines', Color(col('color', 0xFF8F817C)), s));
+    case 'kit':
+      return CustomPaint(size: Size(d.w, d.h), painter: KitPainter((s['k'] as String?) ?? 'papier', Color(col('color', 0xFFE7D7C1)), glyph: s['glyph'] as String?));
     case 'postit':
       return PostitSigns(color: Color(col('color', 0xFFF6E7A8)), w: d.w, h: d.h);
     case 'frame':
@@ -1018,7 +1028,7 @@ class _DecoViewState extends State<_DecoView> {
     d.x = d.x.clamp(8.0, pageW - 8);
     d.y = d.y.clamp(8.0, pageH - 8);
     final scale = _Scale.of(context);
-    final pal = Pal.byId(store.settings.theme);
+    final pal = Pal.byId(store.theme);
 
     void begin() {
       if (!_snap) {
@@ -1164,7 +1174,7 @@ class _DecoBar extends StatelessWidget {
     final desk = DeskScope.of(context);
     final d = deco;
     Widget b(String tip, IconData i, VoidCallback f) => IconButton(tooltip: tip, onPressed: f, icon: Icon(i, size: 24, color: const Color(0xFF3B3346)));
-    final colorable = d.type == 'washi' || d.type == 'frame' || d.type == 'text' || d.type == 'sticker' || d.type == 'image' || d.type == 'doodle' || d.type == 'postit';
+    final colorable = d.type == 'washi' || d.type == 'frame' || d.type == 'text' || d.type == 'sticker' || d.type == 'image' || d.type == 'doodle' || d.type == 'postit' || d.type == 'shape' || d.type == 'kit';
     return Material(
       color: Colors.white,
       elevation: 6,
@@ -1411,7 +1421,7 @@ class BookmarkRibbons extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
-    final pal = Pal.byId(store.settings.theme);
+    final pal = Pal.byId(store.theme);
     final list = store.pageBookmarks(page);
     Widget ribbon(Color c, {bool ghost = false, String tip = ''}) => Tooltip(
           message: tip,
@@ -1478,7 +1488,7 @@ class _RibbonPainter extends CustomPainter {
 
 /// Poser, changer ou enlever un marque-page.
 Future<void> editBookmark(BuildContext context, Store store, String page, Bookmark? b) async {
-  final pal = Pal.byId(store.settings.theme);
+  final pal = Pal.byId(store.theme);
   var cat = b?.cat ?? (store.settings.bmCats.isEmpty ? '' : '${store.settings.bmCats.first['id']}');
   final note = TextEditingController(text: b?.note ?? '');
   final r = await showModalBottomSheet<String>(

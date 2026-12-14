@@ -701,7 +701,7 @@ class _MickyPanelState extends State<MickyPanel> {
   @override
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
-    final pal = Pal.byId(store.settings.theme);
+    final pal = Pal.byId(store.theme);
     final m = Micky.i;
     final msgs = m.today;
     final claude = store.settings.aiProvider == 'claude';
@@ -864,7 +864,7 @@ class _MickyKeyCardState extends State<MickyKeyCard> {
   @override
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
-    final pal = Pal.byId(store.settings.theme);
+    final pal = Pal.byId(store.theme);
     final claude = store.settings.aiProvider == 'claude';
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       SegmentedButton<String>(
