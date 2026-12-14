@@ -573,11 +573,11 @@ class ModelPreview extends StatelessWidget {
   }
 }
 
-/// Choisir un modèle : intégré ou à moi. Renvoie la liste d'éléments à poser (vide = page libre), ou null.
-Future<List<Deco>?> pickModel(BuildContext context, {String title = 'Modèles'}) async {
+/// Choisir un modèle : intégré ou à moi. Renvoie (nom, éléments à poser) — vide = page libre — ou null.
+Future<(String, List<Deco>)?> pickModel(BuildContext context, {String title = 'Modèles'}) async {
   final store = StoreScope.read(context);
   final pal = Pal.byId(store.theme);
-  return showModalBottomSheet<List<Deco>>(
+  return showModalBottomSheet<(String, List<Deco>)>(
     context: context,
     isScrollControlled: true,
     backgroundColor: pal.paper,
@@ -619,7 +619,7 @@ class _ModelSheetState extends State<_ModelSheet> {
         Wrap(spacing: 14, runSpacing: 16, children: [
           for (final (name, items) in tiles)
             GestureDetector(
-              onTap: () => Navigator.pop(context, items),
+              onTap: () => Navigator.pop(context, (name, items)),
               child: SizedBox(
                 width: 120,
                 child: Column(children: [

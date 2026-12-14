@@ -104,7 +104,11 @@ class FreeIndex extends StatelessWidget {
     if (paper == null || !context.mounted) return;
     final model = await pickModel(context, title: 'Un modèle ?');
     final p = await store.addFreePage(paper: paper, nb: nb);
-    if (model != null && model.isNotEmpty) await applyModel(store, 'free:${p.id}', model);
+    if (model != null && model.$2.isNotEmpty) {
+      p.title = model.$1;
+      await store.touchFree(p);
+      await applyModel(store, 'free:${p.id}', model.$2);
+    }
     onSelect(p.id);
   }
 
@@ -171,8 +175,10 @@ class FreePageView extends StatelessWidget {
     if (p == null || p.del) {
       return Center(child: Text('Crée une page à gauche ✿', style: hand(26, pal.soft)));
     }
+    // une page faite d'un modèle porte déjà son titre décoré : on garde juste un petit nom discret
+    final styled = store.pageDecos('free:$id').any((d) => d.type == 'text' || d.type == 'shape');
     return Align(
-      alignment: Alignment.topLeft,
+      alignment: styled ? Alignment.bottomRight : Alignment.topLeft,
       child: GestureDetector(
         onTap: () async {
           final t = await askText(context, 'Titre de la page', initial: p.title);
@@ -180,7 +186,7 @@ class FreePageView extends StatelessWidget {
           p.title = t;
           await store.touchFree(p);
         },
-        child: Text(p.title.isEmpty ? 'Sans titre' : p.title, style: titleFont(34, p.title.isEmpty ? pal.soft : pal.ink)),
+        child: Text(p.title.isEmpty ? 'Sans titre' : p.title, style: styled ? body(11, pal.soft.withValues(alpha: .6)) : titleFont(34, p.title.isEmpty ? pal.soft : pal.ink)),
       ),
     );
   }
