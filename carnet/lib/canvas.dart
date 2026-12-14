@@ -1346,10 +1346,10 @@ class PostitSigns extends StatelessWidget {
     const ink = Color(0xFF4B4260);
     Widget sign(String kind, String t) => Padding(
           padding: const EdgeInsets.only(bottom: 3),
-          child: Row(children: [
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
             SizedBox(width: 18, height: 18, child: CustomPaint(painter: SignPainter(kind, ink))),
             const SizedBox(width: 8),
-            Flexible(child: Text(t, maxLines: 1, overflow: TextOverflow.clip, style: hand(17, ink))),
+            Text(t, style: hand(17, ink)),
           ]),
         );
     return SizedBox(
@@ -1361,7 +1361,10 @@ class PostitSigns extends StatelessWidget {
           height: 172,
           padding: const EdgeInsets.fromLTRB(14, 12, 10, 8),
           decoration: BoxDecoration(color: color, boxShadow: const [BoxShadow(color: Color(0x2A000000), blurRadius: 8, offset: Offset(0, 3))]),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.topLeft,
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('mes signes', style: hand(19, const Color(0xFFB0707A))),
             const SizedBox(height: 4),
             sign('task', 'à faire'),
@@ -1371,6 +1374,7 @@ class PostitSigns extends StatelessWidget {
             sign('note', 'note'),
             sign('important', 'important'),
           ]),
+          ),
         ),
       ),
     );
