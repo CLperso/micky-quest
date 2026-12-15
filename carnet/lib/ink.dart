@@ -831,6 +831,7 @@ class PenBar extends StatelessWidget {
       return Tooltip(
         message: n.name,
         child: GestureDetector(
+          behavior: HitTestBehavior.opaque, // toute la case du stylo répond, pas seulement le dessin
           onTap: () => desk.setTool(n.id),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 140),
