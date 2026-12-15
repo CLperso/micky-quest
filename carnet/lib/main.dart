@@ -452,7 +452,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     store.themeOverride = store.notebooks[tab == tLib ? shelfSel : nbId]?.theme ?? '';
     final pal = Pal.byId(store.theme);
     final (lk, lw, rk, rw, ln, rn) = _spread(store);
-    if (desk.focusPage != lk && desk.focusPage != rk) desk.focusPage = lk;
+    if (desk.focusPage.isEmpty || (desk.focusPage != lk && desk.focusPage != rk)) desk.focusPage = lk;
     final android = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
     Widget modeBtn(String tip, IconData icon, bool on, VoidCallback? f) => Tooltip(
