@@ -49828,7 +49828,9 @@ g.b=d[4]
 g.a=d[5]
 d=i.d
 p=d.c
-if(p!==r&&p!==q)d.c=r
+if(p.length!==0)p=p!==r&&p!==q
+else p=!0
+if(p)d.c=r
 e=e.h(0,i.f)
 o=e==null?h:e.d
 if(o==null)o="agenda"
@@ -50084,7 +50086,7 @@ j=j==null?n:j.b
 if(j==null)j=B.im[k.e]}else j=B.im[j]
 s=o.b
 l.push(new A.fi(1,B.bD,A.L(j,1,B.ao,n,A.cX(22,s.e),n,n,n),n))
-j=s}if(k.e===10)l.push(new A.au(B.Kt,A.L("version 1.0.57",n,n,n,A.ao(n,n,j.f,n,n,n,n,n,"Nunito",n,n,11,n,n,B.H,n,n,!0,n,n,n,n,n,n,n,n),n,n,n),n))
+j=s}if(k.e===10)l.push(new A.au(B.Kt,A.L("version 1.0.59",n,n,n,A.ao(n,n,j.f,n,n,n,n,n,"Nunito",n,n,11,n,n,B.H,n,n,!0,n,n,n,n,n,n,n,n),n,n,n),n))
 if(k.e!==10)l.push(o.d.$1(b.b>=1060))
 l=A.a([B.ja,A.c6(A.bc(l,B.p,B.i,B.m),1)],m)
 s=o.c
