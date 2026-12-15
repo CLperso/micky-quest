@@ -221,7 +221,6 @@ class _PageSheetState extends State<PageSheet> {
           ]));
     }
     final paperColor = widget.paperOverride ?? (paper.color == 0 ? pal.paper : Color(paper.color));
-    final right = widget.pageKey.endsWith(':R');
     final darkPaper = paperColor.computeLuminance() < 0.3;
 
     final rad = Radius.circular(widget.flat ? 8 : 12);

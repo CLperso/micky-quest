@@ -490,6 +490,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       height: 50,
       child: LayoutBuilder(builder: (context, hb) => Row(children: [
         const SizedBox(width: 14),
+        // le titre et les vues prennent la place libre, les outils restent à droite
+        Expanded(child: Row(children: [
         if (dayTab(tab) || tab == tWeek || tab == tMonth) ...[
           IconButton(onPressed: () => _nav(-1), icon: Icon(Icons.chevron_left_rounded, color: pal.ink)),
           if (tab == tMonth)
@@ -506,7 +508,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         ] else
           Flexible(child: Text(tab == tPages || tab == tCover ? (store.notebooks[nbId]?.title ?? tabNames[tab]) : tabNames[tab], maxLines: 1, overflow: TextOverflow.ellipsis, style: titleFont(22, pal.ink))),
         if (tab != tLib) viewPicker(hb.maxWidth >= 1060),
-        const Spacer(),
+        ])),
         if (store.timerStart != 0)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4),
