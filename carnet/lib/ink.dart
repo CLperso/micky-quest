@@ -936,7 +936,7 @@ class PenBar extends StatelessWidget {
               }),
             if (isPen || desk.tool == 'gomme')
               SizedBox(
-                width: nibOf(desk.tool).beveled ? 470 : 290,
+                width: 380, // toujours la même largeur : les stylos ne bougent pas quand on en change
                 height: 30,
                 child: Row(children: [
                   Text(desk.tool == 'gomme' ? 'GOMME' : 'ÉPAISSEUR', style: body(9.5, pal.soft, w: FontWeight.w800)),
@@ -944,7 +944,8 @@ class PenBar extends StatelessWidget {
                     child: Slider(
                       value: desk.tool == 'gomme' ? desk.eraserSize : desk.widthOf(desk.tool == 'forme' ? 'feutre' : desk.tool),
                       min: desk.tool == 'gomme' ? 4 : 0.8,
-                      max: desk.tool == 'gomme' ? 40 : 30,
+                      // course courte pour les stylos fins : le réglage est plus précis
+                      max: desk.tool == 'gomme' ? 40 : (desk.tool == 'forme' || nibOf(desk.tool).width >= 5 ? 30 : 10),
                       activeColor: pal.acc,
                       onChanged: (v) => desk.tool == 'gomme' ? desk.setEraser(v) : desk.setWidth(desk.tool == 'forme' ? 'feutre' : desk.tool, v),
                     ),

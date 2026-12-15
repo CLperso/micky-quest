@@ -208,7 +208,7 @@ class _PageSheetState extends State<PageSheet> {
     final pal = Pal.byId(store.theme);
     final paper = store.paper(widget.pageKey);
     final decos = store.pageDecos(widget.pageKey);
-    final focused = desk.focusPage == widget.pageKey && desk.mode != Mode.use;
+    final focused = desk.focusPage == widget.pageKey && desk.mode == Mode.deco;
     if (widget.ornaments && !widget.bare && !store.seeded.contains(widget.pageKey)) {
       final key = widget.pageKey;
       WidgetsBinding.instance.addPostFrameCallback((_) => store.seedPage(key, seedDoodles(key, store.settings.decoLevel)));
