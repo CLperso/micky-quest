@@ -12,7 +12,6 @@ import 'canvas.dart';
 import 'index.dart';
 import 'ink.dart';
 import 'model.dart';
-import 'pages/cover.dart';
 import 'pages/day.dart';
 import 'pages/free.dart';
 import 'pages/shelf.dart';

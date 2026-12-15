@@ -54,7 +54,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.byType(CoverMini), findsWidgets);
     await tester.tap(find.text('Couverture'));
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100)); // la page précédente finit de glisser
     expect(find.byType(CoverPage), findsOneWidget);
     await tester.tapAt(tester.getBottomLeft(find.byType(CoverPage)) + const Offset(60, -60));
     await tester.pump(const Duration(milliseconds: 400));
