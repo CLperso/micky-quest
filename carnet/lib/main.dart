@@ -78,6 +78,9 @@ class CarnetApp extends StatelessWidget {
   }
 }
 
+/// Numéro de la version installée (donné à la construction), affiché à côté de « Bibliothèque ».
+const appVersion = String.fromEnvironment('VERSION', defaultValue: 'dev');
+
 // onglets de l'agenda
 const tCover = 0, tDay = 1, tWeek = 2, tMonth = 3, tFuture = 4, tGoals = 5, tColls = 6, tPages = 7, tTrack = 8, tJournal = 9, tLib = 10;
 const tabNames = ['Couverture', 'Jour', 'Semaine', 'Mois', 'Futur', 'Objectifs', 'Collections', 'Pages', 'Suivis', 'Journal', 'Bibliothèque'];
@@ -507,6 +510,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           IconButton(onPressed: () => _nav(1), icon: Icon(Icons.chevron_right_rounded, color: pal.ink)),
         ] else
           Flexible(child: Text(tab == tPages || tab == tCover ? (store.notebooks[nbId]?.title ?? tabNames[tab]) : tabNames[tab], maxLines: 1, overflow: TextOverflow.ellipsis, style: titleFont(22, pal.ink))),
+        if (tab == tLib) Padding(padding: const EdgeInsets.only(left: 10, top: 6), child: Text('version $appVersion', style: body(11, pal.soft, w: FontWeight.w700))),
         if (tab != tLib) viewPicker(hb.maxWidth >= 1060),
         ])),
         if (store.timerStart != 0)
