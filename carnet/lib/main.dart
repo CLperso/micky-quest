@@ -99,7 +99,7 @@ class Shell extends StatefulWidget {
 
 class _ShellState extends State<Shell> with WidgetsBindingObserver {
   final desk = Desk();
-  int tab = tLib; // on arrive dans la bibliothèque
+  int tab = tCover; // on arrive devant la couverture décorée de l'agenda
   String nbId = 'agenda'; // carnet ouvert
   String shelfSel = 'agenda';
   DateTime day = dateOnly(DateTime.now());
@@ -197,6 +197,15 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     });
   }
 
+  /// Voir (et décorer) la couverture d'un carnet.
+  void _openCover(String id) {
+    setState(() {
+      nbId = id;
+      shelfSel = id;
+    });
+    _setTab(tCover);
+  }
+
   /// Aller à une page d'après sa clé (marque-pages).
   void goToPage(String key) {
     final store0 = StoreScope.read(context);
@@ -255,10 +264,10 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         return ('lib:L', Shelf(selected: shelfSel, onSelect: (id) => setState(() {
               shelfSel = id;
               narrowPage = 1;
-            }), onOpen: _openNb), 'lib:R', NotebookDetail(id: shelfSel, onOpen: _openNb, onDeleted: () => setState(() => shelfSel = 'agenda')), 'Carnets', 'Ce carnet');
+            }), onOpen: _openNb), 'lib:R', NotebookDetail(id: shelfSel, onOpen: _openNb, onCover: _openCover, onDeleted: () => setState(() => shelfSel = 'agenda')), 'Carnets', 'Ce carnet');
       case tCover:
-        if (nbId != 'agenda') return ('cover:$nbId', NotebookCover(id: nbId), '', null, 'Couverture', '');
-        return ('cover', const CoverPage(), '', null, 'Couverture', '');
+        // toucher la couverture ouvre le carnet
+        return (coverKey(nbId), GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => _openNb(nbId), child: coverPage(nbId)), '', null, 'Couverture', '');
       case tWeek:
         final k = dayKey(monday);
         return ('week:$k:L', WeekLeft(monday: monday, onOpenDay: openDay), 'week:$k:R', WeekRight(monday: monday, onOpenDay: openDay), 'Lun – Mer', 'Jeu – Dim');

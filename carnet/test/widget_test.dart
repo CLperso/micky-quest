@@ -8,6 +8,7 @@ import 'package:carnet_micky/kit.dart';
 import 'package:carnet_micky/theme.dart';
 import 'package:carnet_micky/main.dart';
 import 'package:carnet_micky/model.dart';
+import 'package:carnet_micky/pages/cover.dart';
 import 'package:carnet_micky/pages/shelf.dart';
 import 'package:carnet_micky/store.dart';
 import 'package:flutter/foundation.dart';
@@ -29,7 +30,7 @@ void main() {
     await tester.pumpWidget(StoreScope(store: store, child: const CarnetApp()));
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.byType(Shell), findsOneWidget);
-    expect(find.text('Semaine'), findsNothing);
+    expect(find.byType(CoverPage), findsOneWidget);
     Future<void> open(String book) async {
       await tester.tap(find.text('Bibliothèque').first);
       await tester.pump(const Duration(milliseconds: 300));
@@ -39,7 +40,24 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
     }
 
-    await open('Agenda');
+    // les textes de la bibliothèque s'enlèvent
+    await tester.tap(find.text('Bibliothèque').first);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Mes carnets'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+    await tester.tap(find.text('Masquer cette partie'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+    expect(find.text('Mes carnets'), findsNothing);
+    expect(find.textContaining('deux fois pour'), findsNothing);
+    // la couverture décorée se voit sur l'étagère, et s'ouvre d'un toucher
+    await store.addDeco(Deco(page: 'cover', type: 'kit', x: 300, y: 200, w: 120, h: 120, style: {'k': 'noeud', 'color': 0xFFE9A9A6}));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(CoverMini), findsWidgets);
+    await tester.tap(find.text('Couverture'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(CoverPage), findsOneWidget);
+    await tester.tapAt(tester.getBottomLeft(find.byType(CoverPage)) + const Offset(60, -60));
+    await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('Semaine'), findsWidgets);
     await tester.tap(find.byTooltip('Écrire et dessiner'));
     await tester.pump(const Duration(milliseconds: 300));
@@ -65,7 +83,8 @@ void main() {
     expect(find.text('une page'), findsOneWidget);
     await open('Journal');
     expect(find.text('Mon journal'), findsOneWidget);
-    await open('Agenda');
+    await tester.tap(find.text('Agenda').first);
+    await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('Couverture'), findsNothing);
     await tester.tap(find.byTooltip('Autres vues'));
     await tester.pumpAndSettle(const Duration(milliseconds: 100));

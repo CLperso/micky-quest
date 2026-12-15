@@ -298,6 +298,8 @@ String partName(String id) => const {
       'trk.energy': 'Énergie',
       'trk.pro': 'Temps de travail',
       'cover.card': 'Étiquette de la couverture',
+      'lib.texts': 'Textes de la bibliothèque',
+      'nb.texts': 'Description des carnets',
       'week.focus': 'Cette semaine',
       'week.trackers': 'Trackers de la semaine',
     }[id] ??
