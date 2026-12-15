@@ -6,10 +6,12 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:google_mlkit_digital_ink_recognition/google_mlkit_digital_ink_recognition.dart' as mk;
 
+import 'art.dart';
 import 'guides.dart';
 import 'ink.dart';
 import 'kit.dart';
 import 'model.dart';
+import 'stickers.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -33,6 +35,7 @@ class Desk extends ChangeNotifier {
   String shape = 'ligne';
   int penColor = 0xFF4A3F3C;
   final Map<String, double> _widths = {};
+  double nibAngle = 45; // angle du bec des plumes, en degrés (0 = à plat)
   double eraserSize = 12;
   bool eraseWhole = false;
   final Map<String, int> inkFrom = {}; // page → premier trait pas encore converti en texte
@@ -101,6 +104,11 @@ class Desk extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setNibAngle(double v) {
+    nibAngle = v;
+    notifyListeners();
+  }
+
   void setEraser(double v) {
     eraserSize = v;
     notifyListeners();
@@ -159,8 +167,9 @@ class PageSheet extends StatefulWidget {
   final bool ornaments;
   final bool bare; // sans marges (couverture)
   final Color? paperOverride;
+  final int half; // double page : -1 = page de gauche, 1 = page de droite (bords du milieu droits)
   const PageSheet(
-      {super.key, required this.pageKey, required this.child, this.tilt = 0, this.onInkLines, this.flat = false, this.ornaments = true, this.bare = false, this.paperOverride});
+      {super.key, required this.pageKey, required this.child, this.tilt = 0, this.onInkLines, this.flat = false, this.ornaments = true, this.bare = false, this.paperOverride, this.half = 0});
 
   @override
   State<PageSheet> createState() => _PageSheetState();
@@ -215,18 +224,21 @@ class _PageSheetState extends State<PageSheet> {
     final right = widget.pageKey.endsWith(':R');
     final darkPaper = paperColor.computeLuminance() < 0.3;
 
+    final rad = Radius.circular(widget.flat ? 8 : 12);
+    final radius = BorderRadius.horizontal(left: widget.half == 1 ? Radius.zero : rad, right: widget.half == -1 ? Radius.zero : rad);
+
     final sheet = Stack(clipBehavior: Clip.none, children: [
       // papier
       Positioned.fill(
         child: Container(
           decoration: BoxDecoration(
             color: paperColor,
-            borderRadius: BorderRadius.circular(widget.flat ? 8 : 12),
+            borderRadius: radius,
             border: focused ? Border.all(color: pal.acc.withValues(alpha: 0.45), width: 2.5) : null,
             boxShadow: widget.flat ? null : const [BoxShadow(color: Color(0x33000000), blurRadius: 22, offset: Offset(0, 6))],
           ),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(widget.flat ? 8 : 12),
+            borderRadius: radius,
             child: CustomPaint(painter: _PaperPainter(paper.pattern, darkPaper ? pal.line : (paper.color == 0 ? pal.dot : Color.alphaBlend(const Color(0x22000000), paperColor)))),
           ),
         ),
@@ -765,6 +777,9 @@ Widget renderDeco(Deco d, Store store) {
     case 'shape':
       return CustomPaint(size: Size(d.w, d.h), painter: ShapePainter((s['k'] as String?) ?? 'lines', Color(col('color', 0xFF8F817C)), s));
     case 'kit':
+      if (stickerArt.containsKey(s['k'])) {
+        return CustomPaint(size: Size(d.w, d.h), painter: ArtPainter(s['k'] as String, Color(col('color', 0xFFE7D7C1)), (s['text'] as String?) ?? ''));
+      }
       return CustomPaint(size: Size(d.w, d.h), painter: KitPainter((s['k'] as String?) ?? 'papier', Color(col('color', 0xFFE7D7C1)), glyph: s['glyph'] as String?));
     case 'postit':
       return PostitSigns(color: Color(col('color', 0xFFF6E7A8)), w: d.w, h: d.h);
@@ -841,6 +856,7 @@ class WashiPainter extends CustomPainter {
     canvas.clipPath(path);
     canvas.drawRect(Offset.zero & size, Paint()..color = c.withValues(alpha: opacity * 0.55));
     final p = Paint()..color = c.withValues(alpha: opacity);
+    final light = Paint()..color = Colors.white.withValues(alpha: .75);
     switch (pattern) {
       case 'stripes':
         p.strokeWidth = 6;
@@ -881,6 +897,72 @@ class WashiPainter extends CustomPainter {
           for (var y = 0.0; y < h; y += 12) {
             if (((x ~/ 12) + (y ~/ 12)) % 2 == 0) canvas.drawRect(Rect.fromLTWH(x, y, 12, 12), p);
           }
+        }
+        break;
+      case 'fleurs':
+        for (var x = 12.0, i = 0; x < w + 8; x += 22, i++) {
+          final m = Offset(x, i.isEven ? h * .34 : h * .68);
+          for (var k = 0; k < 5; k++) {
+            canvas.drawCircle(m + Offset(cos(k * 1.2566), sin(k * 1.2566)) * 3.6, 2.9, p);
+          }
+          canvas.drawCircle(m, 2, light);
+        }
+        break;
+      case 'coeurs':
+        for (var x = 12.0, i = 0; x < w + 8; x += 18, i++) {
+          final m = Offset(x, i.isEven ? h * .34 : h * .66);
+          canvas.drawPath(
+              Path()
+                ..moveTo(m.dx, m.dy + 5)
+                ..cubicTo(m.dx - 9, m.dy - 1, m.dx - 4, m.dy - 7, m.dx, m.dy - 2)
+                ..cubicTo(m.dx + 4, m.dy - 7, m.dx + 9, m.dy - 1, m.dx, m.dy + 5),
+              p);
+        }
+        break;
+      case 'vichy':
+        final half = Paint()..color = c.withValues(alpha: opacity * .5);
+        for (var x = 0.0; x < w; x += 13) {
+          canvas.drawRect(Rect.fromLTWH(x, 0, 6.5, h), half);
+        }
+        for (var y = 0.0; y < h; y += 13) {
+          canvas.drawRect(Rect.fromLTWH(0, y, w, 6.5), half);
+        }
+        break;
+      case 'feuilles':
+        for (var x = 4.0, i = 0; x < w; x += 15, i++) {
+          canvas.save();
+          canvas.translate(x + 6, h / 2);
+          canvas.rotate(i.isEven ? -.7 : .7);
+          canvas.drawOval(Rect.fromCenter(center: Offset(0, i.isEven ? -h * .2 : h * .2), width: 14, height: 6), p);
+          canvas.restore();
+        }
+        canvas.drawLine(Offset(0, h / 2), Offset(w, h / 2), p..strokeWidth = 1.2);
+        break;
+      case 'etoiles':
+        for (var x = 12.0, i = 0; x < w + 8; x += 20, i++) {
+          final m = Offset(x, i.isEven ? h * .35 : h * .66);
+          final star = Path();
+          for (var k = 0; k < 10; k++) {
+            final o = m + Offset(cos(k * pi / 5 - pi / 2), sin(k * pi / 5 - pi / 2)) * (k.isEven ? 6 : 2.6);
+            k == 0 ? star.moveTo(o.dx, o.dy) : star.lineTo(o.dx, o.dy);
+          }
+          canvas.drawPath(star..close(), p);
+        }
+        break;
+      case 'lignes':
+        for (final (y, t) in [(.16, 2.2), (.28, 1.0), (.72, 1.0), (.84, 2.2)]) {
+          canvas.drawLine(Offset(0, h * y), Offset(w, h * y), p..strokeWidth = t);
+        }
+        for (var x = 8.0; x < w; x += 12) {
+          canvas.drawCircle(Offset(x, h / 2), 1.8, p);
+        }
+        break;
+      case 'kraft':
+        canvas.drawRect(Offset.zero & size, p);
+        canvas.drawLine(Offset(0, h * .14), Offset(w, h * .14), light..strokeWidth = 1);
+        canvas.drawLine(Offset(0, h * .86), Offset(w, h * .86), light..strokeWidth = 1);
+        for (var x = 8.0; x < w; x += 16) {
+          canvas.drawLine(Offset(x, h / 2), Offset(x + 8, h / 2), light..strokeWidth = 1.6);
         }
         break;
       default:
@@ -1227,9 +1309,9 @@ class _DecoBar extends StatelessWidget {
               if (d.style['shape'] == 'round') d.h = d.w;
               store.touchDeco(d);
             }),
-          if (d.type == 'text' || ((d.type == 'sticker' || d.type == 'image') && d.style['shape'] == 'polaroid'))
+          if (d.type == 'text' || (d.type == 'kit' && artHasText(d.style['k'] as String?)) || ((d.type == 'sticker' || d.type == 'image') && d.style['shape'] == 'polaroid'))
             b('Texte', Icons.edit_rounded, () async {
-              final t = await askText(context, d.type == 'text' ? 'Texte' : 'Légende', initial: (d.style['text'] as String?) ?? '');
+              final t = await askText(context, d.type == 'text' || d.type == 'kit' ? 'Texte' : 'Légende', initial: (d.style['text'] as String?) ?? '');
               if (t == null) return;
               store.snapshot(d.page);
               if (t.isEmpty && d.type != 'text') {

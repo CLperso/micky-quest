@@ -81,15 +81,11 @@ class CarnetApp extends StatelessWidget {
 // onglets de l'agenda
 const tCover = 0, tDay = 1, tWeek = 2, tMonth = 3, tFuture = 4, tGoals = 5, tColls = 6, tPages = 7, tTrack = 8, tJournal = 9, tLib = 10;
 const tabNames = ['Couverture', 'Jour', 'Semaine', 'Mois', 'Futur', 'Objectifs', 'Collections', 'Pages', 'Suivis', 'Journal', 'Bibliothèque'];
-// ordre d'affichage (les collections vivent maintenant dans « Mes pages »)
-const tabOrder = [tCover, tDay, tWeek, tMonth, tTrack, tJournal, tPages, tGoals, tFuture];
 
-/// Les onglets du carnet ouvert.
-List<int> tabsFor(String kind) => switch (kind) {
-      'agenda' => [tLib, tCover, tDay, tWeek, tMonth, tFuture, tTrack, tGoals],
-      'journal' => [tLib, tCover, tJournal],
-      _ => [tLib, tCover, tPages],
-    };
+/// Les vues d'un carnet. Elles se choisissent dans l'en-tête : sur le carnet, il n'y a que
+/// trois onglets (Bibliothèque, Journal, Agenda).
+List<int> viewsFor(String kind) => kind == 'agenda' ? [tDay, tWeek, tMonth, tFuture] : [kind == 'journal' ? tJournal : tPages];
+List<int> moreViewsFor(String kind) => kind == 'agenda' ? [tTrack, tGoals, tCover] : [tCover];
 bool dayTab(int t) => t == tDay || t == tTrack || t == tJournal;
 
 class Shell extends StatefulWidget {
@@ -190,6 +186,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       shelfSel = id;
       store.themeOverride = n.theme;
       jrnOpen = false;
+      desk.select('');
+      desk.clearSel(notify: false);
       tab = switch (n.kind) { 'agenda' => tDay, 'journal' => tJournal, _ => tPages };
       if (n.kind == 'agenda') day = dateOnly(DateTime.now());
       narrowPage = 0;
@@ -461,16 +459,53 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           ),
         );
 
+    final kind = store.notebooks[nbId]?.kind ?? 'agenda';
+    final views = viewsFor(kind), more = moreViewsFor(kind);
+
+    /// Le nom d'une vue, dans le menu.
+    PopupMenuItem<int> viewItem(int t) => PopupMenuItem(value: t, child: Text(tabNames[t], style: body(14, t == tab ? pal.acc : pal.ink, w: FontWeight.w800)));
+
+    Widget viewPicker(bool wide) => Row(mainAxisSize: MainAxisSize.min, children: [
+          if (wide && views.length > 1)
+            for (final t in views)
+              InkWell(
+                borderRadius: BorderRadius.circular(999),
+                onTap: () => _setTab(t),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                  decoration: BoxDecoration(color: t == tab ? pal.tint : Colors.transparent, borderRadius: BorderRadius.circular(999)),
+                  child: Text(tabNames[t], style: body(13, t == tab ? pal.ink : pal.soft, w: FontWeight.w800)),
+                ),
+              ),
+          PopupMenuButton<int>(
+            tooltip: 'Autres vues',
+            color: pal.card,
+            icon: Icon(wide && views.length > 1 ? Icons.more_horiz_rounded : Icons.expand_more_rounded, color: more.contains(tab) ? pal.acc : pal.soft),
+            onSelected: _setTab,
+            itemBuilder: (_) => [for (final t in [if (!wide || views.length == 1) ...views, ...more]) viewItem(t)],
+          ),
+        ]);
+
     final header = SizedBox(
       height: 50,
-      child: Row(children: [
+      child: LayoutBuilder(builder: (context, hb) => Row(children: [
         const SizedBox(width: 14),
         if (dayTab(tab) || tab == tWeek || tab == tMonth) ...[
           IconButton(onPressed: () => _nav(-1), icon: Icon(Icons.chevron_left_rounded, color: pal.ink)),
-          GestureDetector(onTap: _home, child: Text(_navLabel(), style: titleFont(22, pal.ink))),
+          if (tab == tMonth)
+            PopupMenuButton<int>(
+              tooltip: 'Choisir un mois',
+              color: pal.card,
+              onSelected: (m) => setState(() => month = DateTime(month.year, m, 1)),
+              itemBuilder: (_) => [for (var m = 1; m <= 12; m++) PopupMenuItem(value: m, height: 38, child: Text(monthNames[m - 1], style: body(14, m == month.month ? pal.acc : pal.ink)))],
+              child: Text(_navLabel(), style: titleFont(22, pal.ink)),
+            )
+          else
+            Flexible(child: GestureDetector(onTap: _home, child: Text(_navLabel(), maxLines: 1, overflow: TextOverflow.ellipsis, style: titleFont(22, pal.ink)))),
           IconButton(onPressed: () => _nav(1), icon: Icon(Icons.chevron_right_rounded, color: pal.ink)),
         ] else
-          Text(tabNames[tab], style: titleFont(22, pal.ink)),
+          Flexible(child: Text(tab == tPages || tab == tCover ? (store.notebooks[nbId]?.title ?? tabNames[tab]) : tabNames[tab], maxLines: 1, overflow: TextOverflow.ellipsis, style: titleFont(22, pal.ink))),
+        if (tab != tLib) viewPicker(hb.maxWidth >= 1060),
         const Spacer(),
         if (store.timerStart != 0)
           Padding(
@@ -506,9 +541,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           onPressed: () => _sync(manual: true),
           icon: Icon(_syncMsg == null ? Icons.cloud_done_outlined : Icons.cloud_off_outlined, color: _syncMsg == null ? pal.soft : pal.acc),
         ),
-        IconButton(onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsScreen())), icon: Icon(Icons.tune_rounded, color: pal.soft)),
+        IconButton(tooltip: 'Réglages', onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsScreen())), icon: Icon(Icons.tune_rounded, color: pal.soft)),
         const SizedBox(width: 6),
-      ]),
+      ])),
     );
 
     return DeskScope(
@@ -585,21 +620,15 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                                   }), onOpenKey: goToPage),
                             )
                           : null,
-                      tab: tab,
-                      order: tabsFor(store.notebooks[nbId]?.kind ?? 'agenda'),
-                      nbTitleKey: nbId,
-                      month: month.month,
-                      onTab: _setTab,
-                      onMonth: (m) => setState(() {
-                        month = DateTime(month.year, m, 1);
-                        tab = tMonth;
-                      }),
-                      left: PageSheet(pageKey: lk, flat: true, bare: tab == tCover, paperOverride: tab == tCover ? (coverStyles[store.settings.coverStyle] ?? pal.cover) : null, onInkLines: (l) => _inkTo(lk, l), child: lw),
+                      book: tab == tLib ? '' : nbId,
+                      onLibrary: () => _setTab(tLib),
+                      onBook: _openNb,
+                      left: PageSheet(pageKey: lk, flat: true, half: wide && rw != null ? -1 : 0, bare: tab == tCover, paperOverride: tab == tCover ? (coverStyles[store.settings.coverStyle] ?? pal.cover) : null, onInkLines: (l) => _inkTo(lk, l), child: lw),
                       right: rw == null
                           ? null
                           : (tab == tPages && store.freePages[rk.substring(5)] != null)
-                              ? FreeSheets(id: rk.substring(5), first: PageSheet(pageKey: rk, flat: true, onInkLines: (l) => _inkTo(rk, l), child: rw))
-                              : PageSheet(pageKey: rk, flat: true, onInkLines: (l) => _inkTo(rk, l), child: rw),
+                              ? FreeSheets(id: rk.substring(5), first: PageSheet(pageKey: rk, flat: true, half: wide ? 1 : 0, onInkLines: (l) => _inkTo(rk, l), child: rw))
+                              : PageSheet(pageKey: rk, flat: true, half: wide ? 1 : 0, onInkLines: (l) => _inkTo(rk, l), child: rw),
                       leftName: ln,
                       rightName: rn,
                       narrowPage: narrowPage,
@@ -643,7 +672,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   }
 }
 
-/// L'agenda : la couverture autour, les onglets, la spirale entre les deux pages.
+/// Le carnet ouvert : la couverture autour, trois onglets, deux pages côte à côte.
 class _Planner extends StatelessWidget {
   final bool wide;
   final Widget? cover; // remplace les pages (cadenas du journal)
@@ -651,10 +680,9 @@ class _Planner extends StatelessWidget {
   final String pageId;
   final int swipeDir;
   final ValueChanged<int>? onSwipe;
-  final int tab, month;
-  final List<int> order;
-  final String nbTitleKey;
-  final ValueChanged<int> onTab, onMonth;
+  final String book; // carnet ouvert (vide = bibliothèque)
+  final VoidCallback onLibrary;
+  final ValueChanged<String> onBook;
   final Widget left;
   final Widget? right;
   final String leftName, rightName;
@@ -669,12 +697,9 @@ class _Planner extends StatelessWidget {
       this.pageId = '',
       this.swipeDir = 0,
       this.onSwipe,
-      required this.tab,
-      this.order = tabOrder,
-      this.nbTitleKey = '',
-      required this.month,
-      required this.onTab,
-      required this.onMonth,
+      required this.book,
+      required this.onLibrary,
+      required this.onBook,
       required this.left,
       required this.right,
       required this.leftName,
@@ -690,25 +715,22 @@ class _Planner extends StatelessWidget {
     final pal = Pal.byId(store.theme);
     final coverColor = coverStyles[store.settings.coverStyle] ?? pal.cover;
     final tabs = pal.tabs;
-    final sideW = wide ? 34.0 : 0.0;
 
+    Widget bookTab(String label, bool on, Color c, VoidCallback f) => GestureDetector(
+          onTap: f,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            margin: const EdgeInsets.only(right: 5),
+            padding: EdgeInsets.fromLTRB(18, on ? 10 : 6, 18, 8),
+            decoration: BoxDecoration(color: c.withValues(alpha: on ? 1 : 0.75), borderRadius: const BorderRadius.vertical(top: Radius.circular(12))),
+            child: Text(label, style: body(12.5, pal.dark ? Colors.white : pal.ink, w: FontWeight.w800)),
+          ),
+        );
     final topTabs = SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-        for (final i in order)
-          GestureDetector(
-            onTap: () => onTab(i),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 150),
-              margin: const EdgeInsets.only(right: 4),
-              padding: EdgeInsets.fromLTRB(14, tab == i ? 10 : 6, 14, 8),
-              decoration: BoxDecoration(
-                color: (i == tCover ? coverColor : (i == tLib ? pal.card : tabs[(order.indexOf(i) - 2) % tabs.length])).withValues(alpha: tab == i ? 1 : 0.8),
-                borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
-              ),
-              child: Text(tabNames[i], style: body(12, pal.dark ? Colors.white : pal.ink, w: FontWeight.w800)),
-            ),
-          ),
+        bookTab('Bibliothèque', book.isEmpty, pal.card, onLibrary),
+        for (final (i, id) in const ['journal', 'agenda'].indexed) bookTab(store.notebooks[id]?.title ?? id, book == id, tabs[i + 1], () => onBook(id)),
       ]),
     );
 
@@ -717,13 +739,17 @@ class _Planner extends StatelessWidget {
       pages = Center(child: left);
     } else if (wide) {
       pages = LayoutBuilder(builder: (context, b) {
-        final ph = min(b.maxHeight, (b.maxWidth - 40) / 2 * pageH / pageW);
+        final ph = min(b.maxHeight, b.maxWidth / 2 * pageH / pageW);
         final pw = ph * pageW / pageH;
         return Center(
           child: SizedBox(
             height: ph,
-            width: pw * 2 + 40,
-            child: Row(children: [SizedBox(width: pw, child: left), const _Spiral(), SizedBox(width: pw, child: right)]),
+            width: pw * 2,
+            // deux pages qui se touchent : juste un fin trait pour le pli
+            child: Stack(children: [
+              Row(children: [SizedBox(width: pw, child: left), SizedBox(width: pw, child: right)]),
+              Positioned(left: pw - .5, top: 0, bottom: 0, width: 1, child: IgnorePointer(child: ColoredBox(color: pal.line))),
+            ]),
           ),
         );
       });
@@ -745,7 +771,6 @@ class _Planner extends StatelessWidget {
         // la couverture qui dépasse autour des pages
         Positioned.fill(
           top: 30,
-          right: sideW,
           child: Container(
             decoration: BoxDecoration(
               color: coverColor,
@@ -754,40 +779,11 @@ class _Planner extends StatelessWidget {
             ),
           ),
         ),
-        Positioned(left: 22, right: sideW + 22, top: 0, height: 34, child: topTabs),
-        if (wide)
-          Positioned(
-            right: 0,
-            top: 76,
-            bottom: 20,
-            child: SingleChildScrollView(
-              child: Column(children: [
-                for (var m = 1; m <= 12; m++)
-                  GestureDetector(
-                    onTap: () => onMonth(m),
-                    child: Container(
-                      width: m == month && tab == tMonth ? 40 : 34,
-                      height: 44,
-                      margin: const EdgeInsets.only(bottom: 3),
-                      decoration: BoxDecoration(
-                        color: pal.dark ? monthTabColors[m - 1].withValues(alpha: .55) : monthTabColors[m - 1],
-                        borderRadius: const BorderRadius.horizontal(right: Radius.circular(10)),
-                      ),
-                      child: Center(
-                        child: RotatedBox(
-                          quarterTurns: 1,
-                          child: Text(monthNames[m - 1].substring(0, m == 6 || m == 7 ? 4 : 3).toUpperCase(), style: body(10, pal.dark ? Colors.white : pal.ink, w: FontWeight.w800).copyWith(letterSpacing: 1.2)),
-                        ),
-                      ),
-                    ),
-                  ),
-              ]),
-            ),
-          ),
+        Positioned(left: 22, right: 22, top: 0, height: 34, child: topTabs),
         Positioned.fill(
           top: penBar != null ? 128 : 44,
           left: 14,
-          right: sideW + 14,
+          right: 14,
           bottom: strip != null ? 96 : 14,
           child: cover != null
               ? Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 560), child: cover!))
@@ -816,43 +812,15 @@ class _Planner extends StatelessWidget {
                 ),
         ),
         if (strip != null)
-          Positioned(left: 14, right: sideW + 14, bottom: 8, height: 84, child: strip!),
+          Positioned(left: 14, right: 14, bottom: 8, height: 84, child: strip!),
         if (penBar != null)
           Positioned(
             top: 42,
             left: 30,
-            right: sideW + 30,
+            right: 30,
             child: Center(child: penBar!),
           ),
       ]),
-    );
-  }
-}
-
-/// Les anneaux de la spirale.
-class _Spiral extends StatelessWidget {
-  const _Spiral();
-  @override
-  Widget build(BuildContext context) {
-    final pal = Pal.byId(StoreScope.of(context).theme);
-    return SizedBox(
-      width: 40,
-      child: LayoutBuilder(builder: (context, box) {
-        final n = ((box.maxHeight - 30) / 27).floor().clamp(4, 40).toInt();
-        return Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-          for (var i = 0; i < n; i++)
-            Container(
-              width: 38,
-              height: 11,
-              margin: const EdgeInsets.symmetric(vertical: 8),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: pal.dark ? const Color(0xFF7A7084) : const Color(0xFFBDB0A8), width: 2.5),
-                gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: pal.dark ? const [Color(0xFF6A6274), Color(0xFF443D51)] : const [Color(0xFFF6F0EC), Color(0xFFD3C7C0)]),
-              ),
-            ),
-        ]);
-      }),
     );
   }
 }

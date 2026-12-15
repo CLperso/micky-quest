@@ -3,9 +3,11 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import 'art.dart';
 import 'canvas.dart';
 import 'kit.dart';
 import 'model.dart';
+import 'stickers.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -18,6 +20,7 @@ class Atelier extends StatefulWidget {
 
 class _AtelierState extends State<Atelier> {
   int _tab = 6;
+  String _kit = artKits.keys.first; // famille de stickers affichée
   static const _tabs = ['Washi', 'Stickers', 'Cadres', 'Texte', 'Papier', 'Favoris', 'Modèles'];
   static const _order = [6, 1, 0, 2, 3, 4, 5];
 
@@ -51,7 +54,7 @@ class _AtelierState extends State<Atelier> {
         content = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('Choisis un rouleau, puis tire-le sur la page.', style: body(13, pal.soft)),
           for (final pat in washiPatterns) ...[
-            section(pat == 'stripes' ? 'Rayures' : pat == 'dots' ? 'Pois' : pat == 'grid' ? 'Quadrillé' : pat == 'solid' ? 'Uni' : pat == 'zigzag' ? 'Zigzag' : 'Damier'),
+            section(washiNames[pat] ?? pat),
             Wrap(spacing: 8, runSpacing: 8, children: [
               for (final c in colors)
                 GestureDetector(
@@ -72,8 +75,31 @@ class _AtelierState extends State<Atelier> {
         break;
       case 1:
         final mine = store.images.keys.toList();
+        const others = ['Micky', 'Mes images', 'Formes simples', 'Petits dessins', 'Emojis'];
         content = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          for (final e in stickerKits.entries) ...[
+          const SizedBox(height: 6),
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            for (final k in [...artKits.keys, ...others])
+              GestureDetector(
+                onTap: () => setState(() => _kit = k),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                  decoration: BoxDecoration(color: _kit == k ? pal.acc : pal.tint, borderRadius: BorderRadius.circular(999)),
+                  child: Text(k, style: body(12, _kit == k ? Colors.white : pal.ink)),
+                ),
+              ),
+          ]),
+          const SizedBox(height: 12),
+          if (artKits[_kit] != null)
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final it in artKits[_kit]!)
+                GestureDetector(
+                  onTap: () => _place(store, desk, artDeco(it, page)),
+                  child: Container(padding: const EdgeInsets.all(4), decoration: BoxDecoration(color: pal.paper, borderRadius: BorderRadius.circular(10)), child: artThumb(it)),
+                ),
+            ]),
+          if (_kit == 'Formes simples')
+            for (final e in stickerKits.entries) ...[
             section(e.key),
             Wrap(spacing: 8, runSpacing: 8, children: [
               for (final it in e.value)
@@ -83,7 +109,7 @@ class _AtelierState extends State<Atelier> {
                 ),
             ]),
           ],
-          section('Micky'),
+          if (_kit == 'Micky')
           Wrap(spacing: 8, runSpacing: 8, children: [
             for (var i = 1; i <= 38; i++)
               GestureDetector(
@@ -91,7 +117,7 @@ class _AtelierState extends State<Atelier> {
                 child: ClipOval(child: Image.asset('assets/micky/m${two(i)}.jpg', width: 58, height: 58, fit: BoxFit.cover)),
               ),
           ]),
-          section('Mes images'),
+          if (_kit == 'Mes images')
           Wrap(spacing: 8, runSpacing: 8, children: [
             for (final id in mine)
               GestureDetector(
@@ -113,7 +139,7 @@ class _AtelierState extends State<Atelier> {
               ),
             ),
           ]),
-          section('Petits dessins'),
+          if (_kit == 'Petits dessins')
           Wrap(spacing: 6, runSpacing: 6, children: [
             for (final (k, n, w, h) in doodleKinds)
               Tooltip(
@@ -130,6 +156,7 @@ class _AtelierState extends State<Atelier> {
                 ),
               ),
           ]),
+          if (_kit == 'Emojis')
           for (final e in stickerEmojis.entries) ...[
             section(e.key),
             Wrap(spacing: 4, runSpacing: 4, children: [

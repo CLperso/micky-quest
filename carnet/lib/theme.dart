@@ -142,11 +142,6 @@ class Pal {
 /// Ma palette (mise à jour depuis les réglages).
 Pal gCustomPal = Pal.custom(const []);
 
-const monthTabColors = [
-  Color(0xFFE3C9C5), Color(0xFFE9D3C1), Color(0xFFECE0C4), Color(0xFFDCE2C9), Color(0xFFCFDCCB), Color(0xFFC9D9D6),
-  Color(0xFFCBD3E1), Color(0xFFD4CDE2), Color(0xFFDCCCDF), Color(0xFFE5CAD3), Color(0xFFD7A6A8), Color(0xFFE2D2C8),
-];
-
 const coverStyles = {
   'rose': Color(0xFFD9B8B4),
   'sauge': Color(0xFFC7CFBC),
@@ -194,7 +189,22 @@ const stickerEmojis = {
   'Chats': ['🐈', '🐱', '😺', '😸', '😻', '🐾', '🧶', '🐟', '🐭', '🦋', '🐞', '🐝'],
 };
 
-const washiPatterns = ['stripes', 'dots', 'grid', 'solid', 'zigzag', 'check'];
+const washiPatterns = ['stripes', 'dots', 'fleurs', 'coeurs', 'vichy', 'feuilles', 'etoiles', 'lignes', 'kraft', 'grid', 'solid', 'zigzag', 'check'];
+const washiNames = {
+  'stripes': 'Rayures',
+  'dots': 'Pois',
+  'fleurs': 'Petites fleurs',
+  'coeurs': 'Cœurs',
+  'vichy': 'Vichy',
+  'feuilles': 'Feuillage',
+  'etoiles': 'Étoiles',
+  'lignes': 'Galon',
+  'kraft': 'Couture',
+  'grid': 'Quadrillé',
+  'solid': 'Uni',
+  'zigzag': 'Zigzag',
+  'check': 'Damier',
+};
 const framePatterns = ['solid', 'dashed', 'double', 'rounded', 'washitop', 'arch', 'tag', 'bubble', 'polaroid', 'corners'];
 const frameNames = {
   'solid': 'Trait',

@@ -1,9 +1,16 @@
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:carnet_micky/art.dart';
+import 'package:carnet_micky/stickers.dart';
 import 'package:carnet_micky/ink.dart';
 import 'package:carnet_micky/kit.dart';
 import 'package:carnet_micky/theme.dart';
 import 'package:carnet_micky/main.dart';
 import 'package:carnet_micky/model.dart';
+import 'package:carnet_micky/pages/shelf.dart';
 import 'package:carnet_micky/store.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -22,6 +29,17 @@ void main() {
     await tester.pumpWidget(StoreScope(store: store, child: const CarnetApp()));
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.byType(Shell), findsOneWidget);
+    expect(find.text('Semaine'), findsNothing);
+    Future<void> open(String book) async {
+      await tester.tap(find.text('Bibliothèque').first);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.descendant(of: find.byType(Shelf), matching: find.text(book)));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Ouvrir'));
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    await open('Agenda');
     expect(find.text('Semaine'), findsWidgets);
     await tester.tap(find.byTooltip('Écrire et dessiner'));
     await tester.pump(const Duration(milliseconds: 300));
@@ -43,23 +61,15 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle(const Duration(milliseconds: 100));
-    await tester.tap(find.text('Couverture').first);
-    await tester.pump(const Duration(milliseconds: 300));
-    Future<void> open(String book) async {
-      await tester.tap(find.text('Bibliothèque').first);
-      await tester.pump(const Duration(milliseconds: 300));
-      await tester.tap(find.text(book).first);
-      await tester.pump(const Duration(milliseconds: 400));
-      await tester.tap(find.text('Ouvrir'));
-      await tester.pump(const Duration(milliseconds: 300));
-    }
-
     await open('Mes pages');
     expect(find.text('une page'), findsOneWidget);
     await open('Journal');
     expect(find.text('Mon journal'), findsOneWidget);
     await open('Agenda');
-    await tester.tap(find.text('Suivis').first);
+    expect(find.text('Couverture'), findsNothing);
+    await tester.tap(find.byTooltip('Autres vues'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+    await tester.tap(find.text('Suivis').last);
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.byTooltip('Mon style'));
     await tester.pump(const Duration(milliseconds: 300));
@@ -68,14 +78,41 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  test('chaque pointe donne un contour', () {
-    for (final n in nibs) {
-      final s = Stroke(color: 0xFF000000, width: n.width, tool: n.id, pts: [0, 0, 0.5, 10, 10, 0.5, 20, 15, 0.5, 40, 30, 0.5, 60, 32, 0.5]);
-      final b = strokeOutline(s).getBounds();
-      expect(b.width, greaterThan(40), reason: n.id);
-    }
-    final dot = Stroke(color: 0xFF000000, width: 4, pts: [5, 5, 0.5]);
-    expect(strokeOutline(dot).getBounds().width, greaterThan(1));
+  Future<List<int>> pixels(Stroke s) async {
+    final rec = ui.PictureRecorder();
+    paintStroke(Canvas(rec), s);
+    final img = await rec.endRecording().toImage(120, 120);
+    return (await img.toByteData())!.buffer.asUint8List();
+  }
+
+  List<double> wave(double Function(int i) pressure) => [
+        for (var i = 0; i <= 40; i++) ...[10 + i * 2.5, 60 + 30 * math.sin(i / 5), pressure(i)]
+      ];
+
+  testWidgets('l’épaisseur ne dépend pas de la pression, sauf pour le pinceau', (tester) async {
+    await tester.runAsync(() async {
+      for (final n in nibs) {
+        final soft = await pixels(Stroke(color: 0xFF000000, width: n.width, tool: n.id, pts: wave((_) => .5)));
+        final hard = await pixels(Stroke(color: 0xFF000000, width: n.width, tool: n.id, pts: wave((i) => i.isEven ? .1 : 1)));
+        expect(soft.any((v) => v != 0), isTrue, reason: n.id);
+        if (n.pressure == 0) expect(listEquals(soft, hard), isTrue, reason: n.id);
+      }
+    });
+  });
+
+  testWidgets('la plume large est fine dans son axe et large en travers', (tester) async {
+    await tester.runAsync(() async {
+      int ink(List<int> px) => [for (var i = 3; i < px.length; i += 4) px[i]].fold(0, (a, b) => a + b);
+      Stroke line(double dy) => Stroke(color: 0xFF000000, width: 12, tool: 'calligraphie', pts: [for (var i = 0; i <= 20; i++) ...[30 + i * 3.0, 60 + dy * (i - 10) * 3, .5]]);
+      final thin = ink(await pixels(line(-1))), wide = ink(await pixels(line(1)));
+      expect(wide, greaterThan(thin * 2.5));
+    });
+  });
+
+  testWidgets('les nouveaux stickers se dessinent', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1400, 1000));
+    await tester.pumpWidget(MaterialApp(home: SingleChildScrollView(child: Wrap(children: [for (final k in artKits.values.expand((e) => e)) artThumb(k)]))));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('les modèles et les kits se dessinent', (tester) async {

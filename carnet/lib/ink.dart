@@ -14,31 +14,29 @@ import 'store.dart';
 import 'theme.dart';
 
 /// Une pointe de stylo et son comportement.
+/// L'épaisseur ne dépend jamais de la vitesse. Elle ne suit la pression que pour le pinceau.
 class Nib {
   final String id, name;
   final double width; // épaisseur par défaut
-  final double thinning; // effet de la pression sur l'épaisseur (0 = constante)
-  final double streamline; // lissage des tremblements
-  final double taperStart, taperEnd; // affinage aux extrémités (en px)
+  final double flat; // 1 = pointe ronde ; moins = bec biseauté (petit côté / grand côté)
+  final double pressure; // part de la pression dans l'épaisseur (0 = aucune)
   final double alpha;
   final bool multiply; // repasser dessus fonce la couleur
-  final bool even; // trait régulier aux bouts ronds (aucune variation)
-  final double angle; // bec biseauté (0 = rond, 1 = très calligraphique)
-  const Nib(this.id, this.name,
-      {required this.width, this.thinning = 0.5, this.streamline = 0.5, this.taperStart = 0, this.taperEnd = 0, this.alpha = 1, this.multiply = false, this.even = false, this.angle = 0});
+  const Nib(this.id, this.name, {required this.width, this.flat = 1, this.pressure = 0, this.alpha = 1, this.multiply = false});
+  bool get beveled => flat < 1;
 }
 
 const nibs = [
-  Nib('bille', 'Stylo bille', width: 2.8, thinning: 0, streamline: 0.45, even: true),
-  Nib('gel', 'Stylo gel', width: 2.6, thinning: 0.3, streamline: 0.5, taperStart: 3, taperEnd: 6),
-  Nib('stylo', 'Fineliner', width: 2.2, thinning: 0.45, streamline: 0.5, taperStart: 2, taperEnd: 8),
-  Nib('plume', 'Plume', width: 4.2, thinning: 0.35, streamline: 0.55, taperStart: 3, taperEnd: 9, angle: 0.55),
-  Nib('calligraphie', 'Plume large', width: 7, thinning: 0.2, streamline: 0.55, taperStart: 2, taperEnd: 6, angle: 0.85),
-  Nib('feutre', 'Feutre', width: 4, thinning: 0, streamline: 0.15, multiply: true, even: true),
-  Nib('pinceau', 'Pinceau', width: 10, thinning: 0.8, streamline: 0.5, taperStart: 18, taperEnd: 40, alpha: 0.9, multiply: true),
-  Nib('aquarelle', 'Aquarelle', width: 16, thinning: 0.5, streamline: 0.45, taperStart: 10, taperEnd: 24, alpha: 0.42, multiply: true),
-  Nib('crayon', 'Crayon', width: 2.2, thinning: 0.3, streamline: 0.4, alpha: 0.72),
-  Nib('surligneur', 'Surligneur', width: 18, thinning: 0, streamline: 0.4, alpha: 0.38, multiply: true),
+  Nib('bille', 'Stylo bille', width: 2.6),
+  Nib('gel', 'Stylo gel', width: 3.4),
+  Nib('stylo', 'Fineliner', width: 1.7),
+  Nib('plume', 'Plume', width: 3.4, flat: 0.68),
+  Nib('calligraphie', 'Plume large', width: 8, flat: 0.2),
+  Nib('feutre', 'Feutre', width: 5, multiply: true),
+  Nib('pinceau', 'Pinceau', width: 10, pressure: 0.35, alpha: 0.9, multiply: true),
+  Nib('aquarelle', 'Aquarelle', width: 16, alpha: 0.42, multiply: true),
+  Nib('crayon', 'Crayon', width: 2.2, alpha: 0.72),
+  Nib('surligneur', 'Surligneur', width: 18, alpha: 0.38, multiply: true),
 ];
 
 Nib nibOf(String id) => nibs.firstWhere((n) => n.id == id, orElse: () => nibs.first);
@@ -46,117 +44,96 @@ Nib nibOf(String id) => nibs.firstWhere((n) => n.id == id, orElse: () => nibs.fi
 // ---------------------------------------------------------------- tracé
 final _cache = Expando<Path>();
 
-void invalidateStroke(Stroke s) {
-  _cache[s] = null;
-  _evenCache[s] = null;
-}
+void invalidateStroke(Stroke s) => _cache[s] = null;
 
-/// Contour d'un trait (forme pleine), à la manière de « perfect-freehand ».
-Path strokeOutline(Stroke s) {
-  final cached = _cache[s];
-  if (cached != null) return cached;
-  final p = _outline(s);
-  _cache[s] = p;
-  return p;
-}
-
-Path _outline(Stroke s) {
-  final nib = nibOf(s.tool);
-  final size = s.width;
-  final raw = <Offset>[];
-  final pr = <double>[];
-  for (var i = 0; i + 2 < s.pts.length; i += 3) {
-    raw.add(Offset(s.pts[i], s.pts[i + 1]));
-    pr.add(s.pts[i + 2]);
-  }
-  final path = Path();
-  if (raw.isEmpty) return path;
-  final hasPressure = pr.any((v) => (v - 0.5).abs() > 0.001);
-
-  // 1. lissage (streamline) et points trop proches
-  final pts = <Offset>[raw.first];
-  final ps = <double>[pr.first];
-  // lissage léger : le trait reste collé à la pointe
-  final t = 0.4 + (1 - nib.streamline) * 0.6;
-  for (var i = 1; i < raw.length; i++) {
-    final q = Offset.lerp(pts.last, raw[i], t)!;
-    if ((q - pts.last).distance < 0.6 && i != raw.length - 1) continue;
+/// La ligne centrale du trait, débarrassée des petits tremblements, sans décoller de la pointe.
+List<Offset> _center(Stroke s) {
+  const t = 0.72;
+  final n = s.pts.length;
+  final pts = <Offset>[Offset(s.pts[0], s.pts[1])];
+  for (var i = 3; i + 2 < n; i += 3) {
+    final q = Offset.lerp(pts.last, Offset(s.pts[i], s.pts[i + 1]), t)!;
+    if ((q - pts.last).distance < 0.5) continue;
     pts.add(q);
-    ps.add(pr[i]);
   }
-  if (raw.length > 1) {
-    pts.add(raw.last);
-    ps.add(pr.last);
-  }
+  if (n >= 6) pts.add(Offset(s.pts[n - 3], s.pts[n - 2]));
+  return pts;
+}
 
-  // 2. rayons (pression réelle ou simulée par la vitesse)
-  final radii = <double>[];
-  var prev = hasPressure ? ps.first : 0.5;
-  var total = 0.0;
-  final lens = <double>[0];
-  for (var i = 1; i < pts.length; i++) {
-    total += (pts[i] - pts[i - 1]).distance;
-    lens.add(total);
+Path _smoothLine(List<Offset> pts) {
+  final path = Path()..moveTo(pts.first.dx, pts.first.dy);
+  for (var i = 1; i < pts.length - 1; i++) {
+    final m = (pts[i] + pts[i + 1]) / 2;
+    path.quadraticBezierTo(pts[i].dx, pts[i].dy, m.dx, m.dy);
   }
+  path.lineTo(pts.last.dx, pts.last.dy);
+  return path;
+}
+
+/// Dessine la forme d'un trait.
+///
+/// Pointe ronde : une ligne de même épaisseur partout.
+/// Bec biseauté : la même ligne, tracée par une pointe plate tenue à un angle fixe. On la dessine dans
+/// un repère tourné et aplati : l'épaisseur ne dépend donc que de la direction, toujours de la même façon.
+void drawStrokeShape(Canvas canvas, Stroke s, Paint paint) {
+  if (s.pts.length < 3) return;
+  final nib = nibOf(s.tool);
+  if (nib.pressure > 0) {
+    canvas.drawPath(_cache[s] ??= _brush(s, nib), paint);
+    return;
+  }
+  final a = nib.beveled ? -s.angle * pi / 180 : 0.0;
+  final k = nib.beveled ? nib.flat : 1.0;
+  final ca = cos(a), sa = sin(a);
+  final path = _cache[s] ??= () {
+    final c = _center(s);
+    return _smoothLine(nib.beveled ? [for (final o in c) Offset(o.dx * ca + o.dy * sa, (o.dy * ca - o.dx * sa) / k)] : c);
+  }();
+  canvas.save();
+  if (nib.beveled) {
+    canvas.rotate(a);
+    canvas.scale(1, k);
+  }
+  final b = path.getBounds();
+  if (b.width < 0.3 && b.height < 0.3) {
+    canvas.drawCircle(b.center, s.width / 2, paint); // un point
+  } else {
+    canvas.drawPath(
+      path,
+      paint
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = s.width
+        ..strokeCap = s.hl ? StrokeCap.butt : StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
+    );
+  }
+  canvas.restore();
+}
+
+/// Le pinceau, seul à suivre la pression : très lissée, pour que le trait gonfle doucement et sans à-coups.
+Path _brush(Stroke s, Nib nib) {
+  final pts = <Offset>[], rr = <double>[];
+  var p = s.pts[2];
+  for (var i = 0; i + 2 < s.pts.length; i += 3) {
+    p += (s.pts[i + 2] - p) * 0.12;
+    final q = Offset(s.pts[i], s.pts[i + 1]);
+    final o = pts.isEmpty ? q : Offset.lerp(pts.last, q, 0.72)!;
+    if (pts.isNotEmpty && (o - pts.last).distance < 0.6) continue;
+    pts.add(o);
+    rr.add(s.width * (0.5 - nib.pressure * (0.5 - p)));
+  }
+  if (pts.length < 2) return Path()..addOval(Rect.fromCircle(center: pts.first, radius: s.width / 2));
+  final left = <Offset>[], right = <Offset>[];
   for (var i = 0; i < pts.length; i++) {
-    double pressure;
-    if (hasPressure) {
-      pressure = ps[i].clamp(0.05, 1.0);
-    } else {
-      final d = i == 0 ? 0.0 : (pts[i] - pts[i - 1]).distance;
-      final sp = min(1.0, d / max(size, 1.0));
-      final rp = min(1.0, 1 - sp);
-      pressure = (prev + (rp - prev) * (sp * 0.275)).clamp(0.05, 1.0);
-    }
-    prev = pressure;
-    var r = size * (0.5 - nib.thinning * (0.5 - pressure));
-    if (nib.taperStart > 0) {
-      final k = min(1.0, lens[i] / nib.taperStart);
-      r *= 1 - (1 - k) * (1 - k);
-    }
-    if (nib.taperEnd > 0) {
-      final k = min(1.0, (total - lens[i]) / nib.taperEnd);
-      r *= 1 - (1 - k) * (1 - k);
-    }
-    radii.add(max(r, size * 0.08));
+    final d = pts[min(pts.length - 1, i + 1)] - pts[max(0, i - 1)];
+    final u = d.distance == 0 ? const Offset(1, 0) : d / d.distance;
+    final n = Offset(-u.dy, u.dx) * rr[i];
+    left.add(pts[i] + n);
+    right.add(pts[i] - n);
   }
-
-  if (pts.length < 2 || total < 0.5) {
-    return path..addOval(Rect.fromCircle(center: pts.first, radius: max(size / 2, 0.8)));
-  }
-
-  // 3. bords gauche et droit (bec biseauté : épaisseur selon la direction du trait)
-  final left = <Offset>[], right = <Offset>[], rr = <double>[], ang = <double>[];
-  for (var i = 0; i < pts.length; i++) {
-    final a = pts[max(0, i - 1)], b = pts[min(pts.length - 1, i + 1)];
-    var dir = b - a;
-    if (dir.distance == 0) dir = const Offset(1, 0);
-    final u = dir / dir.distance;
-    final n = Offset(-u.dy, u.dx);
-    var r = radii[i];
-    if (nib.angle > 0) {
-      // bec à 45° : large en descendant, fin en travers (comme une plume)
-      const nibAngle = -pi / 4;
-      final theta = atan2(u.dy, u.dx);
-      r *= (1 - nib.angle) + nib.angle * sin(theta - nibAngle).abs();
-    }
-    rr.add(r);
-    ang.add(atan2(n.dy, n.dx));
-    left.add(pts[i] + n * r);
-    right.add(pts[i] - n * r);
-  }
-  // les rayons varient en douceur (évite les à-coups du bec)
-  for (var pass = 0; pass < 2; pass++) {
-    for (var i = 1; i < rr.length - 1; i++) {
-      final m = (rr[i - 1] + rr[i] * 2 + rr[i + 1]) / 4;
-      final k = m / max(rr[i], 0.01);
-      left[i] = pts[i] + (left[i] - pts[i]) * k;
-      right[i] = pts[i] + (right[i] - pts[i]) * k;
-      rr[i] = m;
-    }
-  }
-
-  void smooth(List<Offset> l) {
+  final path = Path()..fillType = PathFillType.nonZero;
+  path.moveTo(left.first.dx, left.first.dy);
+  void side(List<Offset> l) {
     for (var i = 1; i < l.length - 1; i++) {
       final m = (l[i] + l[i + 1]) / 2;
       path.quadraticBezierTo(l[i].dx, l[i].dy, m.dx, m.dy);
@@ -164,28 +141,11 @@ Path _outline(Stroke s) {
     path.lineTo(l.last.dx, l.last.dy);
   }
 
-  /// Bout rond : un demi-cercle exact, du bord gauche au bord droit, en passant par l'avant (ou l'arrière) du trait.
-  void cap(Offset c, double r, double a0, bool forward) {
-    if (r < 0.9) {
-      // pointe fine : on referme simplement
-      return;
-    }
-    const n = 10;
-    for (var k = 1; k < n; k++) {
-      final a = forward ? a0 - pi * k / n : a0 - pi - pi * k / n;
-      path.lineTo(c.dx + cos(a) * r, c.dy + sin(a) * r);
-    }
-  }
-
-  final flat = s.tool == 'surligneur';
-  path.moveTo(left.first.dx, left.first.dy);
-  smooth(left);
-  if (!flat) cap(pts.last, rr.last, ang.last, true);
-  path.lineTo(right.last.dx, right.last.dy);
-  smooth(right.reversed.toList());
-  if (!flat) cap(pts.first, rr.first, ang.first, false);
-  path.close();
-  return path;
+  side(left);
+  path.arcToPoint(right.last, radius: Radius.circular(rr.last), clockwise: false);
+  side(right.reversed.toList());
+  path.arcToPoint(left.first, radius: Radius.circular(rr.first), clockwise: false);
+  return path..close();
 }
 
 void paintStroke(Canvas canvas, Stroke s, {bool dark = false}) {
@@ -198,50 +158,7 @@ void paintStroke(Canvas canvas, Stroke s, {bool dark = false}) {
   if (nib.multiply) paint.blendMode = dark ? BlendMode.screen : BlendMode.multiply;
   if (s.tool == 'crayon') paint.maskFilter = const MaskFilter.blur(BlurStyle.normal, 0.45);
   if (s.tool == 'aquarelle') paint.maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.6);
-  if (nib.even) {
-    _paintEven(canvas, s, nib, paint);
-    return;
-  }
-  canvas.drawPath(strokeOutline(s), paint);
-}
-
-/// Trait régulier : une ligne lissée, même épaisseur partout, bouts ronds et nets.
-final _evenCache = Expando<Path>();
-void _paintEven(Canvas canvas, Stroke s, Nib nib, Paint paint) {
-  if (s.pts.length < 6) {
-    canvas.drawCircle(Offset(s.pts[0], s.pts[1]), s.width / 2, paint);
-    return;
-  }
-  var path = _evenCache[s];
-  if (path == null) {
-    final t = 0.4 + (1 - nib.streamline) * 0.6;
-    final pts = <Offset>[Offset(s.pts[0], s.pts[1])];
-    for (var i = 3; i + 2 < s.pts.length; i += 3) {
-      final q = Offset.lerp(pts.last, Offset(s.pts[i], s.pts[i + 1]), t)!;
-      if ((q - pts.last).distance < 0.5) continue;
-      pts.add(q);
-    }
-    pts.add(Offset(s.pts[s.pts.length - 3], s.pts[s.pts.length - 2]));
-    path = Path()..moveTo(pts.first.dx, pts.first.dy);
-    if (pts.length == 2) {
-      path.lineTo(pts.last.dx, pts.last.dy);
-    } else {
-      for (var i = 1; i < pts.length - 1; i++) {
-        final m = Offset((pts[i].dx + pts[i + 1].dx) / 2, (pts[i].dy + pts[i + 1].dy) / 2);
-        path.quadraticBezierTo(pts[i].dx, pts[i].dy, m.dx, m.dy);
-      }
-      path.lineTo(pts.last.dx, pts.last.dy);
-    }
-    _evenCache[s] = path;
-  }
-  canvas.drawPath(
-    path,
-    paint
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = s.width
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round,
-  );
+  drawStrokeShape(canvas, s, paint);
 }
 
 final _fillCache = Expando<Path>();
@@ -262,9 +179,8 @@ Future<Fill?> computeFill(List<Stroke> strokes, Size size, Offset at, int color)
   if (w <= 0 || h <= 0) return null;
   final rec = ui.PictureRecorder();
   final c = Canvas(rec);
-  final p = Paint()..color = const Color(0xFF000000);
   for (final s in strokes) {
-    if (!s.hl) c.drawPath(strokeOutline(s), p);
+    if (!s.hl) drawStrokeShape(c, s, Paint()..color = const Color(0xFF000000));
   }
   final img = await rec.endRecording().toImage(w, h);
   final bd = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
@@ -605,7 +521,7 @@ class _InkLayerState extends State<InkLayer> {
     }
     final nib = nibOf(desk.tool);
     final c = desk.penColor;
-    _cur = Stroke(color: c, width: desk.widthOf(nib.id), tool: nib.id);
+    _cur = Stroke(color: c, width: desk.widthOf(nib.id), tool: nib.id, angle: desk.nibAngle);
     _add(e);
   }
 
@@ -788,11 +704,11 @@ class _InkLayerState extends State<InkLayer> {
         if (!hit[k]) {
           run.addAll(s.pts.sublist(k * 3, k * 3 + 3));
         } else if (run.isNotEmpty) {
-          if (run.length >= 6) out.add(Stroke(color: s.color, width: s.width, tool: s.tool, pts: run));
+          if (run.length >= 6) out.add(Stroke(color: s.color, width: s.width, tool: s.tool, angle: s.angle, pts: run));
           run = <double>[];
         }
       }
-      if (run.length >= 6) out.add(Stroke(color: s.color, width: s.width, tool: s.tool, pts: run));
+      if (run.length >= 6) out.add(Stroke(color: s.color, width: s.width, tool: s.tool, angle: s.angle, pts: run));
     }
     if (!changed) {
       // la gomme sur une zone remplie l'efface
@@ -882,7 +798,7 @@ class _SelBar extends StatelessWidget {
           store.snapshot(page);
           final copies = [
             for (final s in desk.sel)
-              Stroke(color: s.color, width: s.width, tool: s.tool, pts: [for (var i = 0; i < s.pts.length; i++) s.pts[i] + (i % 3 == 2 ? 0 : 24)])
+              Stroke(color: s.color, width: s.width, tool: s.tool, angle: s.angle, pts: [for (var i = 0; i < s.pts.length; i++) s.pts[i] + (i % 3 == 2 ? 0 : 24)])
           ];
           store.ink(page).strokes.addAll(copies);
           desk.setSel(page, copies);
@@ -1020,7 +936,7 @@ class PenBar extends StatelessWidget {
               }),
             if (isPen || desk.tool == 'gomme')
               SizedBox(
-                width: 290,
+                width: nibOf(desk.tool).beveled ? 470 : 290,
                 height: 30,
                 child: Row(children: [
                   Text(desk.tool == 'gomme' ? 'GOMME' : 'ÉPAISSEUR', style: body(9.5, pal.soft, w: FontWeight.w800)),
@@ -1033,6 +949,17 @@ class PenBar extends StatelessWidget {
                       onChanged: (v) => desk.tool == 'gomme' ? desk.setEraser(v) : desk.setWidth(desk.tool == 'forme' ? 'feutre' : desk.tool, v),
                     ),
                   ),
+                  if (nibOf(desk.tool).beveled) ...[
+                    Text('ANGLE', style: body(9.5, pal.soft, w: FontWeight.w800)),
+                    Expanded(
+                      child: Slider(value: desk.nibAngle, min: 0, max: 90, divisions: 18, activeColor: pal.acc, onChanged: desk.setNibAngle),
+                    ),
+                    Transform.rotate(
+                      angle: -desk.nibAngle * pi / 180,
+                      child: Container(width: 22, height: max(3, 22 * nibOf(desk.tool).flat), decoration: BoxDecoration(color: Color(desk.penColor), borderRadius: BorderRadius.circular(99))),
+                    ),
+                    SizedBox(width: 34, child: Text(' ${desk.nibAngle.round()}°', style: body(10, pal.ink))),
+                  ],
                   if (desk.tool == 'gomme')
                     ChoiceChip(
                       visualDensity: VisualDensity.compact,

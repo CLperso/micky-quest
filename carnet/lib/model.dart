@@ -446,8 +446,9 @@ class Stroke {
   int color;
   double width;
   String tool; // stylo, plume, feutre, pinceau, crayon, surligneur
+  double angle; // angle du bec (plumes), en degrés
   List<double> pts; // x, y, pression (triplets)
-  Stroke({required this.color, required this.width, String? tool, bool hl = false, List<double>? pts})
+  Stroke({required this.color, required this.width, this.angle = 45, String? tool, bool hl = false, List<double>? pts})
       : tool = tool ?? (hl ? 'surligneur' : 'stylo'),
         pts = pts ?? [];
 
@@ -456,13 +457,14 @@ class Stroke {
   factory Stroke.fromJson(Map<String, dynamic> j) => Stroke(
         color: _i(j['c'], 0xFF3B3346),
         width: _d(j['w'], 2.4),
+        angle: _d(j['a'], 45),
         tool: j['t'] is String ? j['t'] as String : (_b(j['h']) ? 'surligneur' : 'stylo'),
         pts: j['p'] is List ? (j['p'] as List).map((e) => (e as num).toDouble()).toList() : [],
       );
 
-  Map<String, dynamic> toJson() => {'c': color, 'w': width, 't': tool, 'h': hl, 'p': pts.map((e) => (e * 10).roundToDouble() / 10).toList()};
+  Map<String, dynamic> toJson() => {'c': color, 'w': width, 't': tool, 'h': hl, if (angle != 45) 'a': angle, 'p': pts.map((e) => (e * 10).roundToDouble() / 10).toList()};
 
-  Stroke copy() => Stroke(color: color, width: width, tool: tool, pts: [...pts]);
+  Stroke copy() => Stroke(color: color, width: width, tool: tool, angle: angle, pts: [...pts]);
 }
 
 /// Un calque d'aide posé sur une page (calligraphie, lettrage, grille, image…), qu'on peut cacher ou retirer.
