@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:carnet_micky/art.dart';
 import 'package:carnet_micky/stickers.dart';
 import 'package:carnet_micky/canvas.dart';
+import 'package:carnet_micky/index.dart';
 import 'package:carnet_micky/ink.dart';
 import 'package:carnet_micky/kit.dart';
 import 'package:carnet_micky/theme.dart';
@@ -214,8 +215,31 @@ void main() {
       again.ink('jrn:2026-12-03:R').strokes.add(s);
       await again.undo();
       expect(again.ink('jrn:2026-12-03:R').strokes.length, 1);
+      // plusieurs doubles pages dans la même journée
+      expect(journalKey('jrn', '2026-12-03', 1, 'R'), 'jrn:2026-12-03:R');
+      expect(again.journalSpreads('jrn', '2026-12-03'), 1);
+      again.ink(journalKey('jrn', '2026-12-04', 3, 'L')).strokes.add(s);
+      expect(again.journalSpreads('jrn', '2026-12-04'), 3);
+      expect(again.writtenDays('jrn'), contains('2026-12-04'));
       await again.flush();
     });
+  });
+
+  testWidgets('on ajoute une double page au jour', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(820, 1180));
+    final store = Store();
+    await tester.runAsync(() => store.load());
+    final got = <int>[];
+    Widget strip(int spread) => StoreScope(
+        store: store,
+        child: MaterialApp(home: Material(child: SizedBox(height: 84, child: DayStrip(day: DateTime(2026, 12, 16), pagePrefix: 'jrn', onPick: (_) {}, onIndex: () {}, spread: spread, onSpread: got.add)))));
+    await tester.pumpWidget(strip(1));
+    expect(find.text('1 / 2'), findsNothing);
+    await tester.tap(find.text('page'));
+    expect(got, [2]);
+    await tester.pumpWidget(strip(2));
+    expect(find.text('2 / 2'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('les nouveaux stickers se dessinent', (tester) async {

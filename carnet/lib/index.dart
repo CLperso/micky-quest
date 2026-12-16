@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'canvas.dart';
+import 'ink.dart';
 import 'model.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -18,7 +19,9 @@ class DayStrip extends StatefulWidget {
   final String pagePrefix; // day, jrn, track
   final ValueChanged<DateTime> onPick;
   final VoidCallback onIndex;
-  const DayStrip({super.key, required this.day, required this.pagePrefix, required this.onPick, required this.onIndex});
+  final int spread; // journal : double page regardée
+  final ValueChanged<int>? onSpread;
+  const DayStrip({super.key, required this.day, required this.pagePrefix, required this.onPick, required this.onIndex, this.spread = 1, this.onSpread});
   @override
   State<DayStrip> createState() => _DayStripState();
 }
@@ -71,6 +74,9 @@ class _DayStripState extends State<DayStrip> {
     final pal = Pal.byId(store.theme);
     final today = dateOnly(DateTime.now());
     final days = _days = _list(store);
+    final journal = isJournalPage('${widget.pagePrefix}:');
+    final written = journal ? store.journalSpreads(widget.pagePrefix, dayKey(widget.day)) : 1;
+    final spreads = max(written, widget.spread);
     return Row(children: [
       Padding(
         padding: const EdgeInsets.only(right: 8),
@@ -91,6 +97,33 @@ class _DayStripState extends State<DayStrip> {
             if (d != null) widget.onPick(dateOnly(d));
           },
         ),
+      if (journal) ...[
+        if (spreads > 1)
+          PopupMenuButton<int>(
+            tooltip: 'Doubles pages du jour',
+            color: pal.card,
+            onSelected: widget.onSpread,
+            itemBuilder: (_) => [for (var n = 1; n <= spreads; n++) PopupMenuItem(value: n, height: 40, child: Text('Double page $n', style: body(14, n == widget.spread ? pal.acc : pal.ink)))],
+            child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10), child: Text('${widget.spread} / $spreads', style: body(13, pal.ink, w: FontWeight.w800))),
+          ),
+        Padding(
+          padding: const EdgeInsets.only(right: 8),
+          child: Tooltip(
+            message: 'Ajouter une double page à ce jour',
+            child: ActionChip(
+              avatar: Icon(Icons.add_rounded, size: 18, color: pal.acc),
+              label: Text('page', style: body(12, pal.ink, w: FontWeight.w900)),
+              backgroundColor: pal.card,
+              side: BorderSide(color: pal.line),
+              onPressed: () {
+                // la main posée en bas pendant qu'on écrit ne doit pas ajouter de page
+                if (PenGuard.down) return;
+                widget.onSpread?.call(written + 1);
+              },
+            ),
+          ),
+        ),
+      ],
       Expanded(
         child: ListView.builder(
           controller: _c,
@@ -102,7 +135,12 @@ class _DayStripState extends State<DayStrip> {
             final k = dayKey(d);
             final cur = dayKey(widget.day) == k;
             final isToday = k == dayKey(today);
-            final strokes = (store.inks['${widget.pagePrefix}:$k:L']?.strokes.length ?? 0) + (store.inks['${widget.pagePrefix}:$k:R']?.strokes.length ?? 0);
+            var strokes = 0;
+            for (var n = 1; n <= (journal ? store.journalSpreads(widget.pagePrefix, k) : 1); n++) {
+              for (final side in const ['L', 'R']) {
+                strokes += store.inks[journalKey(widget.pagePrefix, k, n, side)]?.strokes.length ?? 0;
+              }
+            }
             final lines = min(5, (strokes / 6).ceil() + (widget.pagePrefix == 'day' ? store.dayEntries(k).length : 0));
             return GestureDetector(
               // en écrivant, la main posée sur la bande ne change pas de jour
@@ -184,7 +222,7 @@ class _IndexSheetState extends State<_IndexSheet> {
       case 'day':
         return niceDay(parseDay(p[1]));
       case 'jrn':
-        return 'Journal · ${niceDay(parseDay(p[1]))}';
+        return 'Journal · ${niceDay(parseDay(p[1]))}${p.length == 4 ? ' · double page ${p[2]}' : ''}';
       case 'track':
       case 'flowers':
         return 'Suivis · ${p[1]}';

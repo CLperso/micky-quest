@@ -12,6 +12,9 @@ import 'model.dart';
 const _key = 'carnet_v1';
 const _imgKey = 'carnet_img_v1';
 
+/// Clé d'une page de journal. La première double page garde la clé d'origine ; les suivantes portent leur numéro.
+String journalKey(String prefix, String day, int spread, String side) => spread <= 1 ? '$prefix:$day:$side' : '$prefix:$day:$spread:$side';
+
 /// Page d'un journal (celui d'origine, ou un journal ajouté à la bibliothèque).
 bool isJournalPage(String page) => page.startsWith('jrn:') || page.startsWith('jrn.');
 
@@ -89,6 +92,27 @@ class Store extends ChangeNotifier {
         d.mod = nowMs();
       }
     }
+  }
+
+  /// Combien de doubles pages ce jour-là dans un journal (au moins une).
+  /// On compte jusqu'à la dernière où il y a quelque chose : une page ajoutée puis laissée vide ne reste pas.
+  int journalSpreads(String prefix, String day) {
+    var n = 1;
+    void page(String key) {
+      final p = key.split(':');
+      if (p.length == 4 && p[0] == prefix && p[1] == day) n = max(n, int.tryParse(p[2]) ?? 1);
+    }
+
+    for (final i in inks.values) {
+      if (i.strokes.isNotEmpty || i.fills.isNotEmpty) page(i.id);
+    }
+    for (final d in decos.values) {
+      if (!d.del) page(d.page);
+    }
+    for (final b in bookmarks.values) {
+      if (!b.del) page(b.page);
+    }
+    return n;
   }
 
   /// Les jours d'un journal où il y a quelque chose : encre, déco, texte ou marque-page.

@@ -111,6 +111,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   bool styleOpen = false;
   bool flowersMonth = false;
   bool jrnOpen = false; // journal déverrouillé
+  int jrnSpread = 1; // double page regardée, dans la journée
   int _swipeDir = 0;
   Timer? _tick, _syncTick;
   String? _syncMsg;
@@ -160,7 +161,10 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     if (k == _today || !mounted) return;
     final old = parseDay(_today);
     setState(() {
-      if (dayKey(day) == _today) day = dateOnly(now);
+      if (dayKey(day) == _today) {
+        day = dateOnly(now);
+        jrnSpread = 1;
+      }
       if (dayKey(monday) == dayKey(mondayOf(old))) monday = mondayOf(now);
       if (month.year == old.year && month.month == old.month) month = DateTime(now.year, now.month, 1);
       _today = k;
@@ -189,6 +193,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       shelfSel = id;
       store.themeOverride = n.theme;
       jrnOpen = false;
+      jrnSpread = 1;
       desk.select('');
       desk.clearSel(notify: false);
       tab = switch (n.kind) { 'agenda' => tDay, 'journal' => tJournal, _ => tPages };
@@ -246,6 +251,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             nbId = p[0] == 'jrn' ? 'journal' : p[0].substring(4);
             day = parseDay(p[1]);
             tab = tJournal;
+            jrnSpread = p.length == 4 ? int.tryParse(p[2]) ?? 1 : 1;
             narrowPage = key.endsWith(':R') ? 1 : 0;
           }
       }
@@ -343,7 +349,16 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       case tJournal:
         final k = dayKey(day);
         final jp = jrnPrefix;
-        return ('$jp:$k:L', JournalPage(day: k, left: true), '$jp:$k:R', JournalPage(day: k, left: false), 'Gauche', 'Droite');
+        // les doubles pages ajoutées sont entièrement libres
+        final extra = jrnSpread > 1;
+        return (
+          journalKey(jp, k, jrnSpread, 'L'),
+          extra ? const SizedBox.expand() : JournalPage(day: k, left: true),
+          journalKey(jp, k, jrnSpread, 'R'),
+          extra ? const SizedBox.expand() : JournalPage(day: k, left: false),
+          'Gauche',
+          'Droite'
+        );
       default:
         final k = dayKey(day);
         return ('day:$k:L', DayFreeL(day: k), 'day:$k:R', DayFreeR(day: k), 'Matin', 'Soir');
@@ -438,7 +453,18 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   void _nav(int dir) => setState(() {
         _swipeDir = dir;
         if (tab == tJournal) {
-          day = _journalStep(dir);
+          // d'abord les doubles pages du jour, puis le jour d'à côté
+          final store = StoreScope.read(context);
+          if (dir > 0 ? jrnSpread < store.journalSpreads(jrnPrefix, dayKey(day)) : jrnSpread > 1) {
+            jrnSpread += dir;
+          } else {
+            final d = _journalStep(dir);
+            if (dayKey(d) != dayKey(day)) {
+              day = d;
+              jrnSpread = dir > 0 ? 1 : store.journalSpreads(jrnPrefix, dayKey(d));
+            }
+          }
+          narrowPage = dir > 0 ? 0 : 1;
         } else if (dayTab(tab)) {
           day = day.add(Duration(days: dir));
         }
@@ -447,6 +473,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       });
 
   void _home() => setState(() {
+        jrnSpread = 1;
         day = dateOnly(DateTime.now());
         monday = mondayOf(DateTime.now());
         month = DateTime(DateTime.now().year, DateTime.now().month, 1);
@@ -654,6 +681,13 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                               onPick: (d) => setState(() {
                                 _swipeDir = d.isAfter(day) ? 1 : -1;
                                 day = d;
+                                jrnSpread = 1;
+                              }),
+                              spread: jrnSpread,
+                              onSpread: (n) => setState(() {
+                                _swipeDir = n > jrnSpread ? 1 : -1;
+                                jrnSpread = n;
+                                narrowPage = 0;
                               }),
                               onIndex: () => showIndex(context, onOpenDay: openDay, onOpenPage: (id) => setState(() {
                                     tab = tPages;
