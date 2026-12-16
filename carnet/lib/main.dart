@@ -197,6 +197,15 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     });
   }
 
+  /// Régler le style d'un carnet sans quitter la bibliothèque.
+  void _styleNb(String id) {
+    setState(() => shelfSel = id); // la bibliothèque prend sa palette : on voit le résultat
+    showNotebookStyle(context, id, onCover: () => _openCover(id), onDeleted: () => setState(() {
+          shelfSel = 'agenda';
+          if (nbId == id) nbId = 'agenda';
+        }));
+  }
+
   /// Voir (et décorer) la couverture d'un carnet.
   void _openCover(String id) {
     setState(() {
@@ -261,10 +270,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   (String, Widget, String, Widget?, String, String) _spread(Store store) {
     switch (tab) {
       case tLib:
-        return ('lib:L', Shelf(selected: shelfSel, onSelect: (id) => setState(() {
-              shelfSel = id;
-              narrowPage = 1;
-            }), onOpen: _openNb), 'lib:R', NotebookDetail(id: shelfSel, onOpen: _openNb, onCover: _openCover, onDeleted: () => setState(() => shelfSel = 'agenda')), 'Carnets', 'Ce carnet');
+        return ('lib:L', Shelf(onOpen: _openNb, onStyle: _styleNb), '', null, 'Carnets', '');
       case tCover:
         // toucher la couverture ouvre le carnet
         return (coverKey(nbId), GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => _openNb(nbId), child: coverPage(nbId)), '', null, 'Couverture', '');

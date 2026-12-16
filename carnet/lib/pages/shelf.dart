@@ -52,8 +52,7 @@ class CoverMini extends StatelessWidget {
 class BookCover extends StatelessWidget {
   final Notebook n;
   final double w;
-  final bool selected;
-  const BookCover({super.key, required this.n, this.w = 120, this.selected = false});
+  const BookCover({super.key, required this.n, this.w = 120});
   @override
   Widget build(BuildContext context) {
     final c = Color(n.color);
@@ -61,15 +60,13 @@ class BookCover extends StatelessWidget {
     final decorated = coverDecorated(StoreScope.of(context), n.id);
     final h = decorated ? w * pageH / pageW : w * 1.38;
     const radius = BorderRadius.horizontal(left: Radius.circular(4), right: Radius.circular(10));
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 150),
+    return Container(
       width: w,
       height: h,
-      transform: Matrix4.translationValues(0, selected ? -8 : 0, 0),
       decoration: BoxDecoration(
         color: c,
         borderRadius: radius,
-        boxShadow: [BoxShadow(color: const Color(0x33000000), blurRadius: selected ? 14 : 6, offset: const Offset(0, 4))],
+        boxShadow: [BoxShadow(color: const Color(0x33000000), blurRadius: 6, offset: const Offset(0, 4))],
       ),
       child: decorated ? ClipRRect(borderRadius: radius, child: CoverMini(nb: n.id)) : Stack(children: [
         Positioned(left: 0, top: 0, bottom: 0, child: Container(width: w * .08, color: Colors.black.withValues(alpha: .12))),
@@ -91,11 +88,10 @@ class BookCover extends StatelessWidget {
   }
 }
 
-/// Page de gauche de la bibliothèque : tous mes carnets.
+/// La bibliothèque : tous mes carnets. Un toucher ouvre le carnet ; « ⋯ » (ou un appui long) règle son style.
 class Shelf extends StatelessWidget {
-  final String selected;
-  final ValueChanged<String> onSelect, onOpen;
-  const Shelf({super.key, required this.selected, required this.onSelect, required this.onOpen});
+  final ValueChanged<String> onOpen, onStyle;
+  const Shelf({super.key, required this.onOpen, required this.onStyle});
 
   @override
   Widget build(BuildContext context) {
@@ -124,15 +120,23 @@ class Shelf extends StatelessWidget {
         ),
         Wrap(spacing: 16, runSpacing: 22, children: [
           for (final n in books)
-            GestureDetector(
-              onTap: () => onSelect(n.id),
-              onDoubleTap: () => onOpen(n.id),
-              child: BookCover(n: n, selected: n.id == selected),
-            ),
+            Column(mainAxisSize: MainAxisSize.min, children: [
+              GestureDetector(
+                onTap: () => onOpen(n.id),
+                onLongPress: () => onStyle(n.id),
+                child: BookCover(n: n),
+              ),
+              IconButton(
+                tooltip: 'Style du carnet',
+                visualDensity: VisualDensity.compact,
+                icon: Icon(Icons.more_horiz_rounded, color: pal.soft),
+                onPressed: () => onStyle(n.id),
+              ),
+            ]),
           GestureDetector(
             onTap: () async {
               final n = await newNotebook(context, store);
-              if (n != null) onSelect(n.id);
+              if (n != null) onOpen(n.id);
             },
             child: Container(
               width: 120,
@@ -171,12 +175,41 @@ Future<Notebook?> newNotebook(BuildContext context, Store store) async {
   return n;
 }
 
-/// Page de droite : régler le carnet choisi.
+/// Le style d'un carnet (nom, couverture, palette), dans un panneau qui glisse du bas.
+Future<void> showNotebookStyle(BuildContext context, String id, {required VoidCallback onCover, required VoidCallback onDeleted}) {
+  final store = StoreScope.read(context);
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    constraints: const BoxConstraints(maxWidth: 680),
+    backgroundColor: Pal.byId(store.theme).paper,
+    builder: (ctx) => StoreScope(
+      store: store,
+      child: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(26, 24, 26, 26),
+          child: NotebookDetail(
+            id: id,
+            onCover: () {
+              Navigator.pop(ctx);
+              onCover();
+            },
+            onDeleted: () {
+              Navigator.pop(ctx);
+              onDeleted();
+            },
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Les réglages d'un carnet.
 class NotebookDetail extends StatelessWidget {
   final String id;
-  final ValueChanged<String> onOpen, onCover;
-  final VoidCallback onDeleted;
-  const NotebookDetail({super.key, required this.id, required this.onOpen, required this.onCover, required this.onDeleted});
+  final VoidCallback onCover, onDeleted;
+  const NotebookDetail({super.key, required this.id, required this.onCover, required this.onDeleted});
 
   @override
   Widget build(BuildContext context) {
@@ -185,37 +218,15 @@ class NotebookDetail extends StatelessWidget {
     final n = store.notebooks[id];
     if (n == null || n.del) return const SizedBox.expand();
     final base = const {'agenda', 'journal', 'pages'}.contains(n.id);
-    final count = n.kind == 'pages' ? '${store.nbPages(n.id).length} pages' : (n.kind == 'journal' ? 'une double page par jour' : 'jour · semaine · mois · futur · suivis · objectifs');
-    final infos = [('nb.${n.id}.kind', 'Description', _kinds[n.kind] ?? ''), ('nb.${n.id}.count', 'Contenu', count)];
     Widget row(String label, Widget child) => Padding(
           padding: const EdgeInsets.only(top: 14),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Label(label, pal.soft), const SizedBox(height: 6), child]),
         );
     return SingleChildScrollView(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          BookCover(n: n, w: 130),
-          const SizedBox(width: 20),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(n.title, style: titleFont(36, pal.ink)),
-              if (!store.isHidden('nb.texts'))
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: DeskScope.of(context).mode != Mode.use ? null : () => editTexts(context, infos, part: 'nb.texts'),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    if (store.text(infos[0].$1, infos[0].$3).isNotEmpty) Text(store.text(infos[0].$1, infos[0].$3), style: body(12, pal.soft, w: FontWeight.w700)),
-                    const SizedBox(height: 4, width: double.infinity),
-                    if (store.text(infos[1].$1, infos[1].$3).isNotEmpty) Text(store.text(infos[1].$1, infos[1].$3), style: hand(22, pal.soft)),
-                  ]),
-                ),
-              const SizedBox(height: 12),
-              Wrap(spacing: 8, runSpacing: 8, children: [
-                FilledButton.icon(onPressed: () => onOpen(n.id), icon: const Icon(Icons.menu_book_rounded), label: const Text('Ouvrir')),
-                OutlinedButton.icon(onPressed: () => onCover(n.id), icon: const Icon(Icons.auto_awesome_rounded), label: const Text('Couverture')),
-              ]),
-            ]),
-          ),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(child: Text(n.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: titleFont(32, pal.ink))),
+          OutlinedButton.icon(onPressed: onCover, icon: const Icon(Icons.auto_awesome_rounded), label: const Text('Couverture')),
         ]),
         row(
             'nom',

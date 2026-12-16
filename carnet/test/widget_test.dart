@@ -37,8 +37,6 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       await tester.tap(find.descendant(of: find.byType(Shelf), matching: find.text(book)));
       await tester.pump(const Duration(milliseconds: 400));
-      await tester.tap(find.text('Ouvrir'));
-      await tester.pump(const Duration(milliseconds: 300));
     }
 
     // les textes de la bibliothèque s'enlèvent
@@ -54,6 +52,9 @@ void main() {
     await store.addDeco(Deco(page: 'cover', type: 'kit', x: 300, y: 200, w: 120, h: 120, style: {'k': 'noeud', 'color': 0xFFE9A9A6}));
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.byType(CoverMini), findsWidgets);
+    await tester.tap(find.byTooltip('Style du carnet').first);
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+    expect(find.text('Renommer'), findsOneWidget);
     await tester.tap(find.text('Couverture'));
     await tester.pumpAndSettle(const Duration(milliseconds: 100)); // la page précédente finit de glisser
     expect(find.byType(CoverPage), findsOneWidget);
