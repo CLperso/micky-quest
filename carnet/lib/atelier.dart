@@ -121,7 +121,7 @@ class _AtelierState extends State<Atelier> {
             for (final id in mine)
               GestureDetector(
                 onTap: () => _place(store, desk, Deco(page: page, type: 'image', x: 300, y: 360, w: 160, h: 160, style: {'img': id, 'shape': 'square'})),
-                child: ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.memory(base64Decode(store.images[id]!), width: 58, height: 58, fit: BoxFit.cover)),
+                child: ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.memory(store.imageBytes(id)!, width: 58, height: 58, fit: BoxFit.cover)),
               ),
             GestureDetector(
               onTap: () async {

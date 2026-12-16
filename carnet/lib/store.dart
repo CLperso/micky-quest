@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
@@ -53,6 +54,7 @@ class Store extends ChangeNotifier {
     try {
       final raw = _prefs.getString(_key);
       if (raw != null) _apply(jsonDecode(raw) as Map<String, dynamic>, replace: true);
+      _readDeltas();
       final s = _prefs.getString('${_key}_settings');
       if (s != null) settings = Settings.fromJson(jsonDecode(s) as Map<String, dynamic>);
       final im = _prefs.getString(_imgKey);
@@ -219,30 +221,67 @@ class Store extends ChangeNotifier {
     }
   }
 
-  Timer? _later;
-  DateTime _saved = DateTime.now();
+  Timer? _later, _bell;
+  final Set<String> _dirty = {}; // pages d'encre pas encore enregistrées
+  final Set<String> _deltas = {}; // pages enregistrées à part, en attendant l'enregistrement complet
 
-  /// Enregistre à la première pause : écrire tout le carnet entre deux lettres ralentissait le stylet.
-  void _saveSoon() {
-    if (DateTime.now().difference(_saved).inSeconds > 20) {
-      save();
-      return;
-    }
+  /// À la première pause, on n'enregistre que les pages où l'on vient d'écrire.
+  /// Réenregistrer tout le carnet prenait assez de temps pour bloquer le stylet.
+  void _saveSoon(String page) {
+    _dirty.add(page);
     _later?.cancel();
-    _later = Timer(const Duration(milliseconds: 1200), save);
+    _later = Timer(const Duration(milliseconds: 1500), saveInk);
+  }
+
+  Future<void> saveInk() async {
+    _later?.cancel();
+    final pages = _dirty.toList();
+    _dirty.clear();
+    _deltas.addAll(pages);
+    await _prefs.setStringList('${_key}_deltas', _deltas.toList());
+    for (final p in pages) {
+      final i = inks[p];
+      if (i != null && _deltas.contains(p)) await _prefs.setString('${_key}_ink_$p', jsonEncode(i.toJson()));
+    }
+  }
+
+  /// Reprend l'encre enregistrée à part, si l'appli a été fermée avant l'enregistrement complet.
+  void _readDeltas() {
+    for (final p in _prefs.getStringList('${_key}_deltas') ?? const <String>[]) {
+      final raw = _prefs.getString('${_key}_ink_$p');
+      _deltas.add(p);
+      if (raw == null) continue;
+      try {
+        final i = InkPage.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+        if (i.mod >= (inks[p]?.mod ?? 0)) inks[p] = i;
+      } catch (e) {
+        debugPrint('Encre $p : $e');
+      }
+    }
   }
 
   /// Avant que l'appli passe en arrière-plan : ne rien laisser en attente.
   Future<void> flush() async {
-    if (_later?.isActive ?? false) await save();
+    if (_dirty.isEmpty && _deltas.isEmpty) return;
+    if (_dirty.isNotEmpty) await saveInk(); // d'abord le plus rapide
+    await save();
   }
 
   Future<void> save() async {
     _later?.cancel();
-    _saved = DateTime.now();
+    final done = {..._deltas};
+    _deltas.clear();
+    _dirty.clear();
     await _prefs.setString(_key, jsonEncode(_dump()));
     await _prefs.setString('${_key}_settings', jsonEncode(settings.toJson()));
     await _prefs.setInt('${_key}_timer', timerStart);
+    // tout est dans l'enregistrement complet : les morceaux ne servent plus (sauf ceux écrits entre-temps)
+    if (done.isNotEmpty) {
+      await _prefs.setStringList('${_key}_deltas', _deltas.toList());
+      for (final p in done.difference(_deltas)) {
+        await _prefs.remove('${_key}_ink_$p');
+      }
+    }
   }
 
   Future<void> saveImages() async {
@@ -717,6 +756,19 @@ class Store extends ChangeNotifier {
     await touchDeco(d);
   }
 
+  final Map<String, (String, Uint8List)> _bytes = {};
+
+  /// Les octets d'une image, décodés une seule fois (sinon l'image est relue à chaque rafraîchissement).
+  Uint8List? imageBytes(String? id) {
+    final raw = images[id];
+    if (raw == null) return null;
+    final hit = _bytes[id!];
+    if (hit != null && identical(hit.$1, raw)) return hit.$2;
+    final b = base64Decode(raw);
+    _bytes[id] = (raw, b);
+    return b;
+  }
+
   Future<String> addImage(String b64) async {
     final id = newId();
     images[id] = b64;
@@ -773,10 +825,16 @@ class Store extends ChangeNotifier {
   // ---------- encre ----------
   InkPage ink(String page) => inks.putIfAbsent(page, () => InkPage(id: page));
 
-  Future<void> touchInk(String page) async {
+  /// [quiet] : après un trait, la page l'affiche déjà ; le reste de l'écran se met à jour à la première pause.
+  Future<void> touchInk(String page, {bool quiet = false}) async {
     ink(page).mod = nowMs();
-    notifyListeners();
-    _saveSoon();
+    _bell?.cancel();
+    if (quiet) {
+      _bell = Timer(const Duration(milliseconds: 700), notifyListeners);
+    } else {
+      notifyListeners();
+    }
+    _saveSoon(page);
     onInk?.call(this, page);
   }
 

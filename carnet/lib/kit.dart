@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
 import 'canvas.dart';
 import 'model.dart';
@@ -574,26 +575,40 @@ class ModelPreview extends StatelessWidget {
 }
 
 /// Choisir un modèle : intégré ou à moi. Renvoie (nom, éléments à poser) — vide = page libre — ou null.
-Future<(String, List<Deco>)?> pickModel(BuildContext context, {String title = 'Modèles'}) async {
+Future<(String, List<Deco>)?> pickModel(BuildContext context, {String title = 'Modèles', String cat = 'tout', bool image = false}) async {
   final store = StoreScope.read(context);
   final pal = Pal.byId(store.theme);
   return showModalBottomSheet<(String, List<Deco>)>(
     context: context,
     isScrollControlled: true,
     backgroundColor: pal.paper,
-    builder: (ctx) => StoreScope(store: store, child: _ModelSheet(title: title)),
+    builder: (ctx) => StoreScope(store: store, child: _ModelSheet(title: title, cat: cat, image: image)),
   );
 }
 
 class _ModelSheet extends StatefulWidget {
-  final String title;
-  const _ModelSheet({required this.title});
+  final String title, cat;
+  final bool image; // proposer une image à soi, posée en pleine page
+  const _ModelSheet({required this.title, this.cat = 'tout', this.image = false});
   @override
   State<_ModelSheet> createState() => _ModelSheetState();
 }
 
 class _ModelSheetState extends State<_ModelSheet> {
-  String _cat = 'tout';
+  late String _cat = widget.cat;
+
+  /// Une image (capture, modèle acheté ou téléchargé…) ajustée à la page, sans la rogner.
+  Future<void> _ownImage(Store store) async {
+    final x = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 1400, maxHeight: 1800, imageQuality: 85);
+    if (x == null) return;
+    final bytes = await x.readAsBytes();
+    final im = await decodeImageFromList(bytes);
+    final k = min(pageW / im.width, pageH / im.height);
+    final id = await store.addImage(encodeImage(bytes));
+    if (!mounted) return;
+    Navigator.pop(context, ('Image', [Deco(page: '', type: 'image', x: pageW / 2, y: pageH / 2, w: im.width * k, h: im.height * k, style: {'img': id, 'shape': 'page'})]));
+  }
+
   @override
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
@@ -603,7 +618,7 @@ class _ModelSheetState extends State<_ModelSheet> {
     final tiles = <(String, List<Deco>)>[
       if (_cat != 'mine')
         for (final m in pageModels.where((m) => _cat == 'tout' || m.cat == _cat)) (m.name, m.build(pal)),
-      if (_cat == 'tout' || _cat == 'mine')
+      if (_cat == 'tout' || _cat == 'mine' || _cat == 'agenda')
         for (final t in mine) (t.name, t.items.map((e) => Deco.fromJson(e)).toList()),
     ];
     return DraggableScrollableSheet(
@@ -617,6 +632,23 @@ class _ModelSheetState extends State<_ModelSheet> {
         ]),
         const SizedBox(height: 14),
         Wrap(spacing: 14, runSpacing: 16, children: [
+          if (widget.image)
+            GestureDetector(
+              onTap: () => _ownImage(store),
+              child: SizedBox(
+                width: 120,
+                child: Column(children: [
+                  Container(
+                    width: 120,
+                    height: 172,
+                    decoration: BoxDecoration(color: pal.card, borderRadius: BorderRadius.circular(8), border: Border.all(color: pal.acc, width: 1.6)),
+                    child: Icon(Icons.add_photo_alternate_outlined, size: 34, color: pal.acc),
+                  ),
+                  const SizedBox(height: 4),
+                  Text('Mon image', textAlign: TextAlign.center, style: script(19, pal.ink)),
+                ]),
+              ),
+            ),
           for (final (name, items) in tiles)
             GestureDetector(
               onTap: () => Navigator.pop(context, (name, items)),

@@ -104,14 +104,8 @@ class Desk extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// En mode écriture, la main ne fait rien bouger, sauf si on l'a demandé avec « Bouger ».
-  /// Reposer le stylet reverrouille la page.
-  bool handMoves = false;
-  void setHandMoves(bool v) {
-    if (handMoves == v) return;
-    handMoves = v;
-    notifyListeners();
-  }
+  /// Le défilement de la feuille ouverte (pages libres), pour la faire glisser à deux doigts en écrivant.
+  static ScrollController? sheet;
 
   void setNibAngle(double v) {
     nibAngle = v;
@@ -158,12 +152,12 @@ class DeskScope extends InheritedNotifier<Desk> {
   static Desk of(BuildContext c) => c.dependOnInheritedWidgetOfExactType<DeskScope>()?.notifier ?? Desk.main ?? (Desk.main = Desk());
 }
 
-class _Scale extends InheritedWidget {
+class PageScale extends InheritedWidget {
   final double scale;
-  const _Scale({required this.scale, required super.child});
-  static double of(BuildContext c) => c.dependOnInheritedWidgetOfExactType<_Scale>()?.scale ?? 1;
+  const PageScale({super.key, required this.scale, required super.child});
+  static double of(BuildContext c) => c.dependOnInheritedWidgetOfExactType<PageScale>()?.scale ?? 1;
   @override
-  bool updateShouldNotify(_Scale old) => old.scale != scale;
+  bool updateShouldNotify(PageScale old) => old.scale != scale;
 }
 
 /// Une page du carnet : papier, contenu, décoration libre, encre.
@@ -309,7 +303,7 @@ class _PageSheetState extends State<PageSheet> {
         aspectRatio: pageW / pageH,
         child: LayoutBuilder(builder: (context, box) {
           return FittedBox(
-            child: SizedBox(width: pageW, height: pageH, child: _Scale(scale: box.maxWidth / pageW, child: sheet)),
+            child: SizedBox(width: pageW, height: pageH, child: PageScale(scale: box.maxWidth / pageW, child: sheet)),
           );
         }),
       ),
@@ -792,9 +786,10 @@ Widget renderDeco(Deco d, Store store) {
       if (d.type == 'sticker') {
         img = Image.asset('assets/micky/${s['asset'] ?? 'm01'}.jpg', fit: BoxFit.cover, width: d.w, height: d.h);
       } else {
-        final b = store.images[s['img']];
-        img = b == null ? Container(color: const Color(0x22000000)) : Image.memory(base64Decode(b), fit: BoxFit.cover, width: d.w, height: d.h, gaplessPlayback: true);
+        final b = store.imageBytes(s['img'] as String?);
+        img = b == null ? Container(color: const Color(0x22000000)) : Image.memory(b, fit: BoxFit.cover, width: d.w, height: d.h, gaplessPlayback: true);
       }
+      if (shape == 'page') return img; // un modèle en image : ni bord ni ombre
       final border = Color(col('border', 0xFFFFFFFF));
       const shadow = [BoxShadow(color: Color(0x40000000), blurRadius: 10, offset: Offset(0, 3))];
       if (shape == 'round') {
@@ -1106,7 +1101,7 @@ class _DecoViewState extends State<_DecoView> {
     // un élément sorti de la page revient au bord, pour qu'on puisse toujours le toucher
     d.x = d.x.clamp(8.0, pageW - 8);
     d.y = d.y.clamp(8.0, pageH - 8);
-    final scale = _Scale.of(context);
+    final scale = PageScale.of(context);
     final pal = Pal.byId(store.theme);
 
     void begin() {

@@ -169,27 +169,93 @@ void main() {
     }
   });
 
-  testWidgets('la main posée seule ne bouge pas la page quand elle est verrouillée', (tester) async {
-    Widget box(bool fingers) => MaterialApp(home: Material(child: ZoomBox(fingers: fingers, child: const SizedBox.expand(key: Key('page'), child: ColoredBox(color: Color(0xFFFFFFFF))))));
+  testWidgets('deux doigts zooment ; une paume, non', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: Material(child: ZoomBox(child: SizedBox.expand(key: Key('page'), child: ColoredBox(color: Color(0xFFFFFFFF)))))));
     double width() => tester.getBottomRight(find.byKey(const Key('page'))).dx - tester.getTopLeft(find.byKey(const Key('page'))).dx;
-    Future<void> pinch() async {
+    Future<void> spread(double by, {bool third = false}) async {
       final a = await tester.startGesture(const Offset(300, 300), pointer: 11);
       final b = await tester.startGesture(const Offset(400, 300), pointer: 12);
-      await a.moveBy(const Offset(-100, 0));
-      await b.moveBy(const Offset(100, 0));
+      final c = third ? await tester.startGesture(const Offset(420, 360), pointer: 13) : null;
+      for (var i = 0; i < 5; i++) {
+        await a.moveBy(Offset(-by / 5, 0));
+        await b.moveBy(Offset(by / 5, 0));
+      }
       await a.up();
       await b.up();
+      await c?.up();
       await tester.pump();
     }
 
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 700))); // le stylet du test précédent est loin
-    await tester.pumpWidget(box(false));
     final w0 = width();
-    await pinch();
+    await spread(6); // la main qui se pose bouge un peu
     expect(width(), w0);
-    await tester.pumpWidget(box(true));
-    await pinch();
-    expect(width(), greaterThan(w0 * 1.5));
+    await spread(100, third: true); // trois contacts : une paume
+    expect(width(), w0);
+    await spread(100);
+    expect(width(), greaterThan(w0 * 1.3));
+    await tester.tap(find.byTooltip('Revenir à la page entière'));
+    await tester.pump();
+    expect(width(), w0);
+  });
+
+  test('l’anticipation suit un geste droit, et se tait dans un virage', () {
+    Duration ms(int m) => Duration(milliseconds: m);
+    final straight = [for (var i = 0; i < 8; i++) (ms(i * 4), Offset(i * 4.0, 0))];
+    final a = aheadOf(straight)!;
+    expect(a.dx, inInclusiveRange(34, 43));
+    expect(a.dy, 0);
+    final turn = [for (var i = 0; i < 5; i++) (ms(i * 4), Offset(i * 4.0, 0)), for (var i = 1; i < 3; i++) (ms(16 + i * 4), Offset(16, i * 4.0))];
+    expect(aheadOf(turn), isNull);
+  });
+
+  testWidgets('l’encre gardée en image est la même que l’encre dessinée', (tester) async {
+    await tester.runAsync(() async {
+      final strokes = [
+        for (var i = 0; i < 60; i++)
+          Stroke(color: 0xFF4A3F3C, width: 2.6, tool: 'bille', pts: [for (var j = 0; j < 8; j++) ...[10.0 + j * 10, 4.0 + i * 1.8 + (j.isEven ? 1 : 0), .5]]),
+      ];
+      Future<int> total(InkCache? cache, List<Stroke> l) async {
+        final rec = ui.PictureRecorder();
+        InkPainter(l, null, 0, cache: cache, ratio: 2).paint(Canvas(rec), const Size(120, 120));
+        final img = await rec.endRecording().toImage(120, 120);
+        final px = (await img.toByteData())!.buffer.asUint8List();
+        return [for (var i = 3; i < px.length; i += 4) px[i]].fold<int>(0, (a, b) => a + b);
+      }
+
+      final cache = InkCache();
+      for (final n in [10, 30, 40, 60]) {
+        final l = strokes.sublist(0, n);
+        final plain = await total(null, l), cached = await total(cache, l);
+        expect((plain - cached).abs() / plain, lessThan(.03), reason: '$n traits');
+      }
+      expect(cache.count, greaterThan(30));
+      // un trait effacé disparaît aussi de l'image
+      final less = strokes.sublist(5);
+      expect((await total(cache, less) - await total(null, less)).abs() / await total(null, less), lessThan(.03));
+      cache.clear();
+    });
+  });
+
+  testWidgets('l’encre enregistrée à part est retrouvée, puis fondue dans le carnet', (tester) async {
+    await tester.runAsync(() async {
+      final a = Store();
+      await a.load();
+      await a.save();
+      a.ink('day:2026-12-20:L').strokes.add(Stroke(color: 0xFF000000, width: 2, pts: [1, 1, .5, 5, 5, .5]));
+      await a.touchInk('day:2026-12-20:L', quiet: true);
+      await a.saveInk(); // seulement la page écrite
+      final b = Store();
+      await b.load();
+      expect(b.ink('day:2026-12-20:L').strokes.length, 1);
+      await b.flush();
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getKeys().where((k) => k.contains('_ink_')), isEmpty);
+      final c = Store();
+      await c.load();
+      expect(c.ink('day:2026-12-20:L').strokes.length, 1);
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+    });
   });
 
   testWidgets('journal : décors d’office enlevés, jours écrits retrouvés, annuler un trait', (tester) async {

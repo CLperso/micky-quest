@@ -231,27 +231,43 @@ class MiniPaper extends CustomPainter {
 
 
 /// Une page de « Mes pages » qui continue vers le bas : plusieurs feuilles qui défilent.
-class FreeSheets extends StatelessWidget {
+class FreeSheets extends StatefulWidget {
   final String id;
   final Widget first;
   const FreeSheets({super.key, required this.id, required this.first});
+  @override
+  State<FreeSheets> createState() => _FreeSheetsState();
+}
+
+class _FreeSheetsState extends State<FreeSheets> {
+  final _sc = ScrollController();
+  @override
+  void dispose() {
+    if (Desk.sheet == _sc) Desk.sheet = null;
+    _sc.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
     final desk = DeskScope.of(context);
     final pal = palOf(context);
+    final id = widget.id;
+    Desk.sheet = _sc;
     final p = store.freePages[id];
     final n = p?.sheets ?? 1;
     // pendant qu'on écrit, la main posée ne doit pas faire glisser la feuille sous le stylet :
-    // elle ne défile qu'avec « Bouger »
-    final canScroll = desk.mode != Mode.pen || desk.handMoves;
+    // elle ne défile qu'à deux doigts (voir ZoomBox)
+    final canScroll = desk.mode != Mode.pen;
     // le stylet écrit toujours, il ne fait jamais défiler la page : seul le doigt (ou la souris) la fait défiler
     return ScrollConfiguration(
       behavior: ScrollConfiguration.of(context).copyWith(dragDevices: {PointerDeviceKind.touch, PointerDeviceKind.trackpad, PointerDeviceKind.mouse}),
       child: ListView(
+      controller: _sc,
       physics: canScroll ? null : const NeverScrollableScrollPhysics(),
       children: [
-        first,
+        widget.first,
         for (var i = 2; i <= n; i++) ...[
           const SizedBox(height: 14),
           PageSheet(pageKey: 'free:$id:$i', flat: true, child: const SizedBox.expand()),

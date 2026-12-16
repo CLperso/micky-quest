@@ -38,6 +38,28 @@ for main in (app / "src/main").rglob("MainActivity.*"):
     t = main.read_text()
     t = t.replace("io.flutter.embedding.android.FlutterActivity", "io.flutter.embedding.android.FlutterFragmentActivity")
     t = re.sub(r"\bFlutterActivity\b", "FlutterFragmentActivity", t)
+    # l'écran à sa fréquence maximale (120 Hz sur les Galaxy Tab) : le trait suit la pointe de plus près
+    if main.suffix == ".kt":
+        body = """class MainActivity : FlutterFragmentActivity() {
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        super.onCreate(savedInstanceState)
+        @Suppress("DEPRECATION")
+        val d = windowManager.defaultDisplay
+        val now = d.mode
+        val best = d.supportedModes
+            .filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }
+            .maxByOrNull { it.refreshRate }
+        if (best != null) {
+            val a = window.attributes
+            a.preferredDisplayModeId = best.modeId
+            window.attributes = a
+        }
+    }
+}
+"""
+        t, n = re.subn(r"class MainActivity\s*:\s*FlutterFragmentActivity\(\)\s*(\{\s*\})?", lambda _: body, t, count=1)
+        if n != 1:
+            raise SystemExit("MainActivity inattendue")
     main.write_text(t)
     print(t)
 

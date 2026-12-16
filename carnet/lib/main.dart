@@ -11,6 +11,7 @@ import 'atelier.dart';
 import 'canvas.dart';
 import 'index.dart';
 import 'ink.dart';
+import 'kit.dart';
 import 'model.dart';
 import 'pages/day.dart';
 import 'pages/free.dart';
@@ -18,9 +19,7 @@ import 'pages/shelf.dart';
 import 'pages/future.dart';
 import 'pages/goals.dart';
 import 'pages/journal.dart';
-import 'pages/month.dart';
 import 'pages/tracks.dart';
-import 'pages/week.dart';
 import 'store.dart';
 import 'style_panel.dart';
 import 'sync.dart';
@@ -129,7 +128,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       _rollDay();
       if (mounted) setState(() {});
     });
-    _syncTick = Timer.periodic(const Duration(minutes: 3), (_) => _sync());
+    _syncTick = Timer.periodic(const Duration(minutes: 3), (_) {
+      if (PenGuard.idle(15)) _sync(); // jamais pendant qu'on écrit
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) => _sync());
   }
 
@@ -282,10 +283,11 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         return (coverKey(nbId), GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => _openNb(nbId), child: coverPage(nbId)), '', null, 'Couverture', '');
       case tWeek:
         final k = dayKey(monday);
-        return ('week:$k:L', WeekLeft(monday: monday, onOpenDay: openDay), 'week:$k:R', WeekRight(monday: monday, onOpenDay: openDay), 'Lun – Mer', 'Jeu – Dim');
+        // des pages blanches : on y pose le modèle qu'on veut
+        return ('week:$k:L', const SizedBox.expand(), 'week:$k:R', const SizedBox.expand(), 'Gauche', 'Droite');
       case tMonth:
         final m = monthKey(month);
-        return ('month:$m:L', MonthCalendar(month: m, onOpenDay: openDay), 'month:$m:R', MonthList(month: m), 'Calendrier', 'Liste');
+        return ('month:$m:L', const SizedBox.expand(), 'month:$m:R', const SizedBox.expand(), 'Gauche', 'Droite');
       case tFuture:
         return ('future:L', const FuturePage(fromOffset: 1, count: 3), 'future:R', const FuturePage(fromOffset: 4, count: 3, withSomeday: true), '3 mois', 'Plus loin');
       case tGoals:
@@ -450,6 +452,15 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     return dir > 0 ? days.firstWhere((d) => d.isAfter(day), orElse: () => today) : days.lastWhere((d) => d.isBefore(day), orElse: () => day);
   }
 
+  /// Coller un modèle sur une page de l'agenda.
+  Future<void> _putModel(String page) async {
+    final store = StoreScope.read(context);
+    final m = await pickModel(context, title: 'Coller un modèle', cat: 'agenda', image: true);
+    if (m == null || m.$2.isEmpty || !mounted) return;
+    desk.focus(page);
+    await applyModel(store, page, m.$2);
+  }
+
   void _nav(int dir) => setState(() {
         _swipeDir = dir;
         if (tab == tJournal) {
@@ -534,6 +545,26 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                   child: Text(tabNames[t], style: body(13, t == tab ? pal.ink : pal.soft, w: FontWeight.w800)),
                 ),
               ),
+            if (tab == tDay || tab == tWeek || tab == tMonth)
+              Builder(builder: (ctx) {
+                final pill = Container(
+                  margin: const EdgeInsets.only(left: 8),
+                  padding: const EdgeInsets.fromLTRB(8, 6, 12, 6),
+                  decoration: BoxDecoration(color: pal.card, borderRadius: BorderRadius.circular(999), border: Border.all(color: pal.line)),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.add_rounded, size: 17, color: pal.acc), Text(' modèle', style: body(13, pal.ink, w: FontWeight.w800))]),
+                );
+                if (MediaQuery.sizeOf(ctx).width < 900) return InkWell(borderRadius: BorderRadius.circular(999), onTap: () => _putModel(narrowPage == 0 ? lk : rk), child: pill);
+                return PopupMenuButton<String>(
+                  tooltip: 'Coller un modèle',
+                  color: pal.card,
+                  onSelected: _putModel,
+                  itemBuilder: (_) => [
+                    PopupMenuItem(value: lk, child: Text('Sur la page de gauche', style: body(14, pal.ink))),
+                    PopupMenuItem(value: rk, child: Text('Sur la page de droite', style: body(14, pal.ink))),
+                  ],
+                  child: pill,
+                );
+              }),
         ];
 
     Widget viewPicker(bool wide) => Row(mainAxisSize: MainAxisSize.min, children: [
@@ -569,7 +600,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         ] else
           Flexible(child: Text(tab == tPages || tab == tCover ? (store.notebooks[nbId]?.title ?? tabNames[tab]) : tabNames[tab], maxLines: 1, overflow: TextOverflow.ellipsis, style: titleFont(22, pal.ink))),
         if (tab == tLib) Padding(padding: const EdgeInsets.only(left: 10, top: 6), child: Text('version $appVersion', style: body(11, pal.soft, w: FontWeight.w700))),
-        if (tab != tLib) viewPicker(hb.maxWidth >= 1060),
+        if (tab != tLib) viewPicker(hb.maxWidth >= 1160),
         ])),
         if (store.timerStart != 0)
           Padding(
@@ -655,7 +686,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             body: SafeArea(
               child: Column(children: [
                 header,
-                if (tab != tLib && views.length > 1 && MediaQuery.sizeOf(context).width < 1060)
+                if (tab != tLib && views.length > 1 && MediaQuery.sizeOf(context).width < 1160)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 6),
                     child: FittedBox(fit: BoxFit.scaleDown, child: Row(mainAxisSize: MainAxisSize.min, children: viewPills())),
@@ -673,7 +704,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                       cover: locked ? JournalLock(onUnlock: () => setState(() => jrnOpen = true)) : null,
                       pageId: '$lk|$rk',
                       swipeDir: _swipeDir,
-                      onSwipe: dayTab(tab) && desk.mode == Mode.use && !locked ? _nav : null,
+                      onSwipe: dayTab(tab) && desk.mode == Mode.use && !locked ? (d) {
+                        if (!ZoomBox.busy) _nav(d); // un zoom à deux doigts ne tourne pas la page
+                      } : null,
                       strip: dayTab(tab) && !locked
                           ? DayStrip(
                               day: day,
@@ -713,7 +746,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                         desk.focus(i == 0 ? lk : rk);
                       }),
                       penBar: desk.mode == Mode.pen ? PenBar(onRecognize: android ? _recognize : null) : null,
-                      zoom: desk.mode == Mode.pen,
+                      zoom: desk.mode != Mode.deco && tab != tLib,
                     );
                     // gomme à texte : on frotte n'importe où sur la page (bouton gomme, ou bouton du S Pen appuyé)
                     final planner = Listener(
@@ -865,7 +898,13 @@ class _Planner extends StatelessWidget {
               ? Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 560), child: cover!))
               : ZoomBox(
                   enabled: zoom,
-                  fingers: DeskScope.of(context).handMoves || !store.settings.stylusOnly,
+                  oneFinger: DeskScope.of(context).mode == Mode.use,
+                  onPan: DeskScope.of(context).mode != Mode.pen
+                      ? null
+                      : (dy) {
+                          final c = Desk.sheet;
+                          if (c != null && c.hasClients) c.jumpTo((c.offset - dy).clamp(0.0, c.position.maxScrollExtent));
+                        },
                   child: GestureDetector(
                     onHorizontalDragEnd: onSwipe == null
                         ? null

@@ -146,7 +146,7 @@ class _DayStripState extends State<DayStrip> {
               // en écrivant, la main posée sur la bande ne change pas de jour
               onTapUp: (t) {
                 final desk = DeskScope.of(context);
-                if (t.kind == PointerDeviceKind.touch && desk.mode == Mode.pen && !desk.handMoves && store.settings.stylusOnly) return;
+                if (t.kind == PointerDeviceKind.touch && desk.mode == Mode.pen && PenGuard.near) return;
                 widget.onPick(d);
               },
               child: Padding(
@@ -486,7 +486,10 @@ class InkReader {
     Store.onInk = (store, page) {
       if (page.startsWith('jrn:') || !(page.startsWith('day:') || page.startsWith('free:') || page.startsWith('week:'))) return;
       _t[page]?.cancel();
-      _t[page] = Timer(const Duration(seconds: 6), () async {
+      // seulement quand le stylet est rangé depuis un moment : cette lecture gênait l'écriture
+      _t[page] = Timer.periodic(const Duration(seconds: 20), (t) async {
+        if (!PenGuard.idle(20)) return;
+        t.cancel();
         _t.remove(page);
         try {
           await readPage(store, page);
