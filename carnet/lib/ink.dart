@@ -46,18 +46,24 @@ final _cache = Expando<Path>();
 
 void invalidateStroke(Stroke s) => _cache[s] = null;
 
-/// La ligne centrale du trait, débarrassée des petits tremblements, sans décoller de la pointe.
-List<Offset> _center(Stroke s) {
-  const t = 0.72;
+/// Adoucit les petits tremblements. Chaque point est pondéré par ses deux voisins (avant et après) :
+/// le trait n'a donc aucun retard sur la pointe, et ne rentre pas à l'intérieur des boucles.
+List<Offset> _soften(List<Offset> p) => [
+      for (var i = 0; i < p.length; i++) i == 0 || i == p.length - 1 ? p[i] : p[i] * 0.6 + (p[i - 1] + p[i + 1]) * 0.2,
+    ];
+
+/// La ligne centrale du trait.
+List<Offset> centerLine(Stroke s) {
   final n = s.pts.length;
   final pts = <Offset>[Offset(s.pts[0], s.pts[1])];
   for (var i = 3; i + 2 < n; i += 3) {
-    final q = Offset.lerp(pts.last, Offset(s.pts[i], s.pts[i + 1]), t)!;
-    if ((q - pts.last).distance < 0.5) continue;
-    pts.add(q);
+    final q = Offset(s.pts[i], s.pts[i + 1]);
+    if ((q - pts.last).distance >= 0.8) pts.add(q);
   }
-  if (n >= 6) pts.add(Offset(s.pts[n - 3], s.pts[n - 2]));
-  return pts;
+  // le trait finit toujours exactement sous la pointe
+  final end = Offset(s.pts[n - 3], s.pts[n - 2]);
+  if (n >= 6 && pts.last != end) pts.add(end);
+  return _soften(pts);
 }
 
 Path _smoothLine(List<Offset> pts) {
@@ -86,7 +92,7 @@ void drawStrokeShape(Canvas canvas, Stroke s, Paint paint) {
   final k = nib.beveled ? nib.flat : 1.0;
   final ca = cos(a), sa = sin(a);
   final path = _cache[s] ??= () {
-    final c = _center(s);
+    final c = centerLine(s);
     return _smoothLine(nib.beveled ? [for (final o in c) Offset(o.dx * ca + o.dy * sa, (o.dy * ca - o.dx * sa) / k)] : c);
   }();
   canvas.save();
@@ -112,16 +118,16 @@ void drawStrokeShape(Canvas canvas, Stroke s, Paint paint) {
 
 /// Le pinceau, seul à suivre la pression : très lissée, pour que le trait gonfle doucement et sans à-coups.
 Path _brush(Stroke s, Nib nib) {
-  final pts = <Offset>[], rr = <double>[];
+  final raw = <Offset>[], rr = <double>[];
   var p = s.pts[2];
   for (var i = 0; i + 2 < s.pts.length; i += 3) {
     p += (s.pts[i + 2] - p) * 0.12;
     final q = Offset(s.pts[i], s.pts[i + 1]);
-    final o = pts.isEmpty ? q : Offset.lerp(pts.last, q, 0.72)!;
-    if (pts.isNotEmpty && (o - pts.last).distance < 0.6) continue;
-    pts.add(o);
+    if (raw.isNotEmpty && (q - raw.last).distance < 0.8) continue;
+    raw.add(q);
     rr.add(s.width * (0.5 - nib.pressure * (0.5 - p)));
   }
+  final pts = _soften(raw);
   if (pts.length < 2) return Path()..addOval(Rect.fromCircle(center: pts.first, radius: s.width / 2));
   final left = <Offset>[], right = <Offset>[];
   for (var i = 0; i < pts.length; i++) {
@@ -358,9 +364,31 @@ class InkLayer extends StatefulWidget {
   State<InkLayer> createState() => _InkLayerState();
 }
 
+bool isPen(PointerEvent e) => e.kind == PointerDeviceKind.stylus || e.kind == PointerDeviceKind.invertedStylus;
+
+/// Le trait en cours, sur sa propre couche : seul lui est redessiné pendant qu'on écrit,
+/// donc il suit la pointe aussi vite sur une page pleine que sur une page vide.
+class _LivePainter extends CustomPainter {
+  final Stroke? Function() stroke;
+  final bool dark;
+  _LivePainter(this.stroke, this.dark, Listenable repaint) : super(repaint: repaint);
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = stroke();
+    if (s == null || nibOf(s.tool).multiply) return;
+    canvas.clipRect(Offset.zero & size);
+    paintStroke(canvas, s, dark: dark);
+  }
+
+  @override
+  bool shouldRepaint(_LivePainter o) => o.dark != dark;
+}
+
 class _InkLayerState extends State<InkLayer> {
   Stroke? _cur;
+  final _live = ValueNotifier<int>(0);
   int? _pointer;
+  bool _penDown = false; // le trait en cours vient du stylet
   final Set<int> _touches = {};
   bool _erasing = false;
   List<Offset>? _lasso;
@@ -377,6 +405,7 @@ class _InkLayerState extends State<InkLayer> {
   @override
   void dispose() {
     _convert?.cancel();
+    _live.dispose();
     super.dispose();
   }
 
@@ -459,6 +488,7 @@ class _InkLayerState extends State<InkLayer> {
 
   void _down(PointerDownEvent e, Store store, Desk desk) {
     if (e.kind == PointerDeviceKind.touch) {
+      if (_penDown) return; // la paume posée pendant qu'on écrit ne compte pas
       _touches.add(e.pointer);
       if (_touches.length > 1) {
         // deux doigts : c'est un zoom, pas un trait
@@ -468,11 +498,18 @@ class _InkLayerState extends State<InkLayer> {
           _lasso = null;
           _shapeA = null;
         });
+        _live.value++;
         return;
       }
     }
+    if (isPen(e) && _pointer != null && !_penDown && _cur != null) {
+      // la main s'est posée juste avant le stylet : c'est lui qui écrit
+      _cur = null;
+      _pointer = null;
+    }
     if (!_accept(e, store) || _pointer != null) return;
     _pointer = e.pointer;
+    _penDown = isPen(e);
     desk.focus(widget.pageKey);
     final pos = e.localPosition;
     final erase = desk.tool == 'gomme' || e.kind == PointerDeviceKind.invertedStylus || (e.buttons & kSecondaryButton) != 0;
@@ -534,12 +571,14 @@ class _InkLayerState extends State<InkLayer> {
   }
 
   void _add(PointerEvent e) {
-    final stylus = e.kind == PointerDeviceKind.stylus || e.kind == PointerDeviceKind.invertedStylus;
-    final p = stylus && e.pressure > 0 ? e.pressure.clamp(0.05, 1.0) : 0.5;
-    setState(() {
-      _cur!.pts.addAll([e.localPosition.dx, e.localPosition.dy, p.toDouble()]);
-      invalidateStroke(_cur!);
-    });
+    final p = isPen(e) && e.pressure > 0 ? e.pressure.clamp(0.05, 1.0) : 0.5;
+    _cur!.pts.addAll([e.localPosition.dx, e.localPosition.dy, p.toDouble()]);
+    invalidateStroke(_cur!);
+    if (nibOf(_cur!.tool).multiply) {
+      setState(() {}); // ces encres se mélangent à ce qui est dessous : on redessine la page
+    } else {
+      _live.value++;
+    }
   }
 
   void _move(PointerMoveEvent e, Store store, Desk desk) {
@@ -602,6 +641,7 @@ class _InkLayerState extends State<InkLayer> {
     _touches.remove(e.pointer);
     if (e.pointer != _pointer) return;
     _pointer = null;
+    _penDown = false;
     final page = widget.pageKey;
     if (_guideStart != null) {
       _guideStart = null;
@@ -651,8 +691,10 @@ class _InkLayerState extends State<InkLayer> {
     final c = _cur;
     _cur = null;
     if (c != null && c.pts.isNotEmpty) {
-      store.snapshot(page);
+      store.snapshotStroke(page, c);
       _strokes(store).add(c);
+      setState(() {});
+      _live.value++;
       await store.touchInk(page);
       if (desk.autoText && !c.hl) {
         _fresh.add(c);
@@ -733,7 +775,7 @@ class _InkLayerState extends State<InkLayer> {
     final desk = DeskScope.of(context);
     final pal = Pal.byId(store.theme);
     final strokes = store.inks[widget.pageKey]?.strokes ?? const <Stroke>[];
-    Stroke? preview = _cur;
+    Stroke? preview = _cur != null && nibOf(_cur!.tool).multiply ? _cur : null;
     if (_shapeA != null && _shapeB != null) {
       final parts = shapePoints(desk.shape, _shapeA!, _shapeB!);
       preview = Stroke(color: desk.penColor, width: desk.widthOf('feutre'), tool: 'feutre', pts: [for (final o in parts.first) ...[o.dx, o.dy, 0.5]]);
@@ -759,6 +801,9 @@ class _InkLayerState extends State<InkLayer> {
             ),
           ),
         ),
+      ),
+      Positioned.fill(
+        child: IgnorePointer(child: RepaintBoundary(child: CustomPaint(painter: _LivePainter(() => _cur, pal.dark, _live), size: Size.infinite))),
       ),
       if (box != null && _drag.isEmpty)
         Positioned(
@@ -1071,6 +1116,17 @@ class _ZoomBoxState extends State<ZoomBox> {
   double _s = 1, _s0 = 1, _d0 = 1;
   Offset _o = Offset.zero, _o0 = Offset.zero, _f0 = Offset.zero;
   Size _size = Size.zero;
+  bool _pen = false;
+  DateTime _penAt = DateTime(2000);
+
+  /// Stylet posé, ou tout près de l'écran : la main ne doit pas faire bouger la page sous la pointe.
+  bool get _penNear => _pen || DateTime.now().difference(_penAt).inMilliseconds < 600;
+
+  void _penTouch(bool down) {
+    _pen = down;
+    _penAt = DateTime.now();
+    _t.clear();
+  }
 
   void _clamp() {
     _s = _s.clamp(1.0, 4.0);
@@ -1105,8 +1161,12 @@ class _ZoomBoxState extends State<ZoomBox> {
       return Stack(children: [
         Listener(
           behavior: HitTestBehavior.translucent,
+          onPointerHover: (e) {
+            if (isPen(e)) _penAt = DateTime.now();
+          },
           onPointerDown: (e) {
-            if (!widget.enabled || e.kind != PointerDeviceKind.touch) return;
+            if (isPen(e)) _penTouch(true);
+            if (!widget.enabled || e.kind != PointerDeviceKind.touch || _penNear) return;
             _t[e.pointer] = e.localPosition;
             _begin();
           },
@@ -1129,11 +1189,27 @@ class _ZoomBoxState extends State<ZoomBox> {
             });
           },
           onPointerUp: (e) {
-            _t.remove(e.pointer);
+            if (isPen(e)) _penTouch(false);
+            if (_t.remove(e.pointer) == null) return;
+            if (_s != 1 && _s < 1.04) {
+              // un zoom presque nul est involontaire
+              setState(() {
+                _s = 1;
+                _o = Offset.zero;
+              });
+            }
             _begin();
           },
           onPointerCancel: (e) {
-            _t.remove(e.pointer);
+            if (isPen(e)) _penTouch(false);
+            if (_t.remove(e.pointer) == null) return;
+            if (_s != 1 && _s < 1.04) {
+              // un zoom presque nul est involontaire
+              setState(() {
+                _s = 1;
+                _o = Offset.zero;
+              });
+            }
             _begin();
           },
           child: ClipRect(

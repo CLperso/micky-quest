@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -5,10 +6,14 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'canvas.dart' show seedDoodles;
 import 'model.dart';
 
 const _key = 'carnet_v1';
 const _imgKey = 'carnet_img_v1';
+
+/// Page d'un journal (celui d'origine, ou un journal ajouté à la bibliothèque).
+bool isJournalPage(String page) => page.startsWith('jrn:') || page.startsWith('jrn.');
 
 class Store extends ChangeNotifier {
   late SharedPreferences _prefs;
@@ -65,6 +70,40 @@ class Store extends ChangeNotifier {
     trackers['anxiety']?.low = true;
     _migrateColls();
     _seedNotebooks();
+    _clearJournalSeeds();
+  }
+
+  /// Enlève des journaux les petits dessins que l'appli y posait d'office (jamais ce qui a été ajouté ou déplacé).
+  void _clearJournalSeeds() {
+    for (final d in decos.values) {
+      if (d.del || d.type != 'doodle' || d.rot != 0 || !isJournalPage(d.page)) continue;
+      if (seedDoodles(d.page, 2).any((s) => s.style['kind'] == d.style['kind'] && (s.x - d.x).abs() < 1 && (s.y - d.y).abs() < 1 && (s.w - d.w).abs() < 1)) {
+        d.del = true;
+        d.mod = nowMs();
+      }
+    }
+  }
+
+  /// Les jours d'un journal où il y a quelque chose : encre, déco, texte ou marque-page.
+  Set<String> writtenDays(String prefix) {
+    final out = <String>{};
+    void page(String key) {
+      if (key.startsWith('$prefix:')) out.add(key.split(':')[1]);
+    }
+
+    for (final i in inks.values) {
+      if (i.strokes.isNotEmpty || i.fills.isNotEmpty) page(i.id);
+    }
+    for (final d in decos.values) {
+      if (!d.del) page(d.page);
+    }
+    for (final b in bookmarks.values) {
+      if (!b.del) page(b.page);
+    }
+    for (final j in journals.values) {
+      if (!j.del && j.text.trim().isNotEmpty) out.add(j.day);
+    }
+    return out;
   }
 
   void _seed() {
@@ -149,7 +188,27 @@ class Store extends ChangeNotifier {
     }
   }
 
+  Timer? _later;
+  DateTime _saved = DateTime.now();
+
+  /// Enregistre à la première pause : écrire tout le carnet entre deux lettres ralentissait le stylet.
+  void _saveSoon() {
+    if (DateTime.now().difference(_saved).inSeconds > 20) {
+      save();
+      return;
+    }
+    _later?.cancel();
+    _later = Timer(const Duration(milliseconds: 1200), save);
+  }
+
+  /// Avant que l'appli passe en arrière-plan : ne rien laisser en attente.
+  Future<void> flush() async {
+    if (_later?.isActive ?? false) await save();
+  }
+
   Future<void> save() async {
+    _later?.cancel();
+    _saved = DateTime.now();
     await _prefs.setString(_key, jsonEncode(_dump()));
     await _prefs.setString('${_key}_settings', jsonEncode(settings.toJson()));
     await _prefs.setInt('${_key}_timer', timerStart);
@@ -168,6 +227,7 @@ class Store extends ChangeNotifier {
 
   Future<void> mergeRemote(Map<String, dynamic> j) async {
     _apply(j);
+    _clearJournalSeeds();
     await save();
     await saveImages();
     notifyListeners();
@@ -547,10 +607,16 @@ class Store extends ChangeNotifier {
   List<Deco> pageDecos(String page) => decos.values.where((d) => !d.del && d.page == page).toList()..sort((a, b) => a.z.compareTo(b.z));
   int topZ(String page) => pageDecos(page).fold(0, (a, d) => max(a, d.z)) + 1;
 
-  final List<(String, String, String)> _undo = []; // (page, decos json, encre json)
+  final List<(String, String, String, Stroke?, int)> _undo = []; // (page, decos json, encre json) ou (page, trait ajouté, sa place)
 
   void snapshot(String page) {
-    _undo.add((page, jsonEncode(pageDecos(page).map((d) => d.toJson()).toList()), jsonEncode(inks[page]?.toJson())));
+    _undo.add((page, jsonEncode(pageDecos(page).map((d) => d.toJson()).toList()), jsonEncode(inks[page]?.toJson()), null, 0));
+    if (_undo.length > 60) _undo.removeAt(0);
+  }
+
+  /// Avant d'ajouter un trait : on retient juste le trait, sans recopier toute la page.
+  void snapshotStroke(String page, Stroke s) {
+    _undo.add((page, '', '', s, ink(page).strokes.length));
     if (_undo.length > 60) _undo.removeAt(0);
   }
 
@@ -558,7 +624,13 @@ class Store extends ChangeNotifier {
 
   Future<void> undo() async {
     if (_undo.isEmpty) return;
-    final (page, dj, ij) = _undo.removeLast();
+    final (page, dj, ij, added, at) = _undo.removeLast();
+    if (added != null) {
+      final l = ink(page).strokes;
+      if (!l.remove(added) && at < l.length) l.removeAt(at);
+      await touchInk(page);
+      return;
+    }
     final keep = (jsonDecode(dj) as List).map((e) => Deco.fromJson(Map<String, dynamic>.from(e as Map))).toList();
     final ids = keep.map((d) => d.id).toSet();
     for (final d in pageDecos(page)) {
@@ -683,7 +755,8 @@ class Store extends ChangeNotifier {
 
   Future<void> touchInk(String page) async {
     ink(page).mod = nowMs();
-    await commit();
+    notifyListeners();
+    _saveSoon();
     onInk?.call(this, page);
   }
 

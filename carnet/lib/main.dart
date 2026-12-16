@@ -143,6 +143,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) _rollDay();
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden || state == AppLifecycleState.inactive) StoreScope.read(context).flush();
     if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
       if (jrnOpen) setState(() => jrnOpen = false);
     }
@@ -420,9 +421,21 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     if (d != null) store.removeDeco(d);
   }
 
+  /// Dans un journal, on saute les jours passés restés vides.
+  DateTime _journalStep(int dir) {
+    final today = dateOnly(DateTime.now());
+    if (dir > 0 ? !day.isBefore(today) : day.isAfter(today)) return DateTime(day.year, day.month, day.day + dir);
+    final days = [for (final k in StoreScope.read(context).writtenDays(jrnPrefix)) parseDay(k), today]..sort();
+    return dir > 0 ? days.firstWhere((d) => d.isAfter(day), orElse: () => today) : days.lastWhere((d) => d.isBefore(day), orElse: () => day);
+  }
+
   void _nav(int dir) => setState(() {
         _swipeDir = dir;
-        if (dayTab(tab)) day = day.add(Duration(days: dir));
+        if (tab == tJournal) {
+          day = _journalStep(dir);
+        } else if (dayTab(tab)) {
+          day = day.add(Duration(days: dir));
+        }
         if (tab == tWeek) monday = monday.add(Duration(days: 7 * dir));
         if (tab == tMonth) month = DateTime(month.year, month.month + dir, 1);
       });

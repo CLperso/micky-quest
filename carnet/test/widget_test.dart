@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:carnet_micky/art.dart';
 import 'package:carnet_micky/stickers.dart';
+import 'package:carnet_micky/canvas.dart';
 import 'package:carnet_micky/ink.dart';
 import 'package:carnet_micky/kit.dart';
 import 'package:carnet_micky/theme.dart';
@@ -125,6 +126,60 @@ void main() {
       Stroke line(double dy) => Stroke(color: 0xFF000000, width: 12, tool: 'calligraphie', pts: [for (var i = 0; i <= 20; i++) ...[30 + i * 3.0, 60 + dy * (i - 10) * 3, .5]]);
       final thin = ink(await pixels(line(-1))), wide = ink(await pixels(line(1)));
       expect(wide, greaterThan(thin * 2.5));
+    });
+  });
+
+  test('le trait reste sous la pointe, même dans les petites boucles', () {
+    final pts = <double>[];
+    for (var i = 0; i <= 60; i++) {
+      pts.addAll([100 + 10 * math.cos(i / 4), 100 + 10 * math.sin(i / 4), .5]);
+    }
+    final c = centerLine(Stroke(color: 0xFF000000, width: 2, tool: 'bille', pts: pts));
+    for (final o in c) {
+      expect(((o - const Offset(100, 100)).distance - 10).abs(), lessThan(0.4));
+    }
+    expect(c.last.dx, closeTo(pts[pts.length - 3], 1e-9));
+  });
+
+  testWidgets('la paume ne déplace pas la page pendant qu’on écrit', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: ZoomBox(child: SizedBox.expand(key: Key('page'), child: ColoredBox(color: Color(0xFFFFFFFF))))));
+    Offset at() => tester.getTopLeft(find.byKey(const Key('page')));
+    double width() => tester.getBottomRight(find.byKey(const Key('page'))).dx - at().dx;
+    final w0 = width();
+    final pen = await tester.startGesture(const Offset(300, 200), pointer: 1, kind: ui.PointerDeviceKind.stylus);
+    final palmA = await tester.startGesture(const Offset(400, 300), pointer: 2);
+    final palmB = await tester.startGesture(const Offset(460, 340), pointer: 3);
+    await palmA.moveBy(const Offset(-80, -60));
+    await palmB.moveBy(const Offset(80, 60));
+    await pen.moveBy(const Offset(20, 0));
+    await tester.pump();
+    expect(width(), w0);
+    for (final g in [pen, palmA, palmB]) {
+      await g.up();
+    }
+  });
+
+  testWidgets('journal : décors d’office enlevés, jours écrits retrouvés, annuler un trait', (tester) async {
+    final store = Store();
+    await tester.runAsync(() async {
+      await store.load();
+      for (final d in seedDoodles('jrn:2026-12-01:L', 1)) {
+        store.decos[d.id] = d;
+      }
+      final mine = Deco(page: 'jrn:2026-12-02:L', type: 'doodle', x: 200, y: 200, w: 40, h: 40, style: {'kind': 'lune'});
+      store.decos[mine.id] = mine;
+      store.ink('jrn:2026-12-03:R').strokes.add(Stroke(color: 0xFF000000, width: 2, pts: [1, 1, .5, 5, 5, .5]));
+      await store.save();
+      final again = Store();
+      await again.load();
+      expect(again.pageDecos('jrn:2026-12-01:L'), isEmpty);
+      expect(again.writtenDays('jrn'), {'2026-12-02', '2026-12-03'});
+      final s = Stroke(color: 0xFF000000, width: 2, pts: [1, 1, .5]);
+      again.snapshotStroke('jrn:2026-12-03:R', s);
+      again.ink('jrn:2026-12-03:R').strokes.add(s);
+      await again.undo();
+      expect(again.ink('jrn:2026-12-03:R').strokes.length, 1);
+      await again.flush();
     });
   });
 

@@ -27,17 +27,30 @@ class _DayStripState extends State<DayStrip> {
   static const itemW = 58.0;
   late final ScrollController _c;
 
-  int _index(DateTime d) => d.difference(dateOnly(DateTime.now())).inDays + back;
+  /// Les jours de la bande. Dans un journal, les jours passés vides n'y sont pas (sauf celui qu'on regarde).
+  List<DateTime> _days = [];
+
+  List<DateTime> _list(Store store) {
+    final t = dateOnly(DateTime.now());
+    DateTime plus(int i) => DateTime(t.year, t.month, t.day + i);
+    if (!isJournalPage('${widget.pagePrefix}:')) return [for (var i = -back; i <= ahead; i++) plus(i)];
+    final past = <String>{...store.writtenDays(widget.pagePrefix), dayKey(widget.day)}.map(parseDay).where((d) => d.isBefore(t)).toList()..sort();
+    return [...past, for (var i = 0; i <= ahead; i++) plus(i)];
+  }
+
+  int _index(DateTime d) => max(0, _days.indexWhere((x) => dayKey(x) == dayKey(d)));
 
   @override
   void initState() {
     super.initState();
+    _days = _list(StoreScope.read(context));
     _c = ScrollController(initialScrollOffset: max(0, _index(widget.day) * itemW - 300));
   }
 
   @override
   void didUpdateWidget(DayStrip old) {
     super.didUpdateWidget(old);
+    _days = _list(StoreScope.read(context));
     if (old.day != widget.day && _c.hasClients) {
       final w = _c.position.viewportDimension;
       final target = (_index(widget.day) * itemW - w / 2 + itemW / 2).clamp(0.0, _c.position.maxScrollExtent);
@@ -56,6 +69,7 @@ class _DayStripState extends State<DayStrip> {
     final store = StoreScope.of(context);
     final pal = Pal.byId(store.theme);
     final today = dateOnly(DateTime.now());
+    final days = _days = _list(store);
     return Row(children: [
       Padding(
         padding: const EdgeInsets.only(right: 8),
@@ -67,14 +81,23 @@ class _DayStripState extends State<DayStrip> {
           onPressed: widget.onIndex,
         ),
       ),
+      if (isJournalPage('${widget.pagePrefix}:'))
+        IconButton(
+          tooltip: 'Aller à une date',
+          icon: Icon(Icons.calendar_month_rounded, color: pal.soft),
+          onPressed: () async {
+            final d = await showDatePicker(context: context, initialDate: widget.day, firstDate: DateTime(2020), lastDate: DateTime(today.year + 2));
+            if (d != null) widget.onPick(dateOnly(d));
+          },
+        ),
       Expanded(
         child: ListView.builder(
           controller: _c,
           scrollDirection: Axis.horizontal,
-          itemCount: back + ahead + 1,
+          itemCount: days.length,
           itemExtent: itemW,
           itemBuilder: (context, i) {
-            final d = today.add(Duration(days: i - back));
+            final d = days[i];
             final k = dayKey(d);
             final cur = dayKey(widget.day) == k;
             final isToday = k == dayKey(today);
