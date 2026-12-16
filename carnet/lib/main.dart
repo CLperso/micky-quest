@@ -20,6 +20,7 @@ import 'pages/future.dart';
 import 'pages/goals.dart';
 import 'pages/journal.dart';
 import 'pages/tracks.dart';
+import 'pages/week.dart' show isoWeek;
 import 'store.dart';
 import 'style_panel.dart';
 import 'sync.dart';
