@@ -163,7 +163,7 @@ void main() {
     final store = Store();
     await tester.runAsync(() async {
       await store.load();
-      for (final d in seedDoodles('jrn:2026-12-01:L', 1)) {
+      for (final d in [...seedDoodles('jrn:2026-12-01:L', 1), ...seedDoodles('week:2026-12-14:R', 2), Deco(page: 'day:2026-12-01:L', type: 'postit', x: pageW - 104, y: pageH - 150, w: 150, h: 172, rot: 0.05, style: {'color': 0xFFF6E7A8})]) {
         store.decos[d.id] = d;
       }
       final mine = Deco(page: 'jrn:2026-12-02:L', type: 'doodle', x: 200, y: 200, w: 40, h: 40, style: {'kind': 'lune'});
@@ -172,7 +172,10 @@ void main() {
       await store.save();
       final again = Store();
       await again.load();
-      expect(again.pageDecos('jrn:2026-12-01:L'), isEmpty);
+      for (final k in ['jrn:2026-12-01:L', 'week:2026-12-14:R', 'day:2026-12-01:L']) {
+        expect(again.pageDecos(k), isEmpty);
+      }
+      expect(again.pageDecos('jrn:2026-12-02:L').length, 1);
       expect(again.writtenDays('jrn'), {'2026-12-02', '2026-12-03'});
       final s = Stroke(color: 0xFF000000, width: 2, pts: [1, 1, .5]);
       again.snapshotStroke('jrn:2026-12-03:R', s);

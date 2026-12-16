@@ -189,7 +189,6 @@ class _EveningQuestionsState extends State<EveningQuestions> {
               ),
           ]),
           const SizedBox(height: 18),
-          Text('Touche un suivi pour changer ta réponse.', style: body(12, pal.soft, w: FontWeight.w700)),
           const SizedBox(height: 10),
           manage,
         ]),
@@ -273,7 +272,6 @@ Future<void> manageTrackers(BuildContext context) async {
         initialChildSize: .8,
         builder: (ctx, sc) => ListView(controller: sc, padding: const EdgeInsets.fromLTRB(20, 16, 20, 30), children: [
           Text('Ce que je suis', style: titleFont(30, pal.ink)),
-          Text('Active ce qui t’aide : chaque suivi actif est demandé le soir et a sa fleur. Touche un suivi pour régler ce qui est « parfait » pour toi.', style: body(12, pal.soft, w: FontWeight.w700)),
           for (final g in trackerGroups.entries) ...[
             const SizedBox(height: 10),
             Label(g.value, pal.acc),
@@ -310,7 +308,6 @@ Future<void> manageTrackers(BuildContext context) async {
             label: const Text('Créer un suivi'),
           ),
           const SizedBox(height: 6),
-          Text('Les habitudes (Kannada…) se règlent dans Réglages et ont aussi leur fleur.', style: body(11.5, pal.soft, w: FontWeight.w600)),
         ]),
       );
     }),

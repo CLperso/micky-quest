@@ -79,7 +79,6 @@ class WeekGrid extends StatelessWidget {
     return SingleChildScrollView(
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         PageTitle(over: 'semaine ${isoWeek(monday)} · ${monday.day} → ${monday.add(const Duration(days: 6)).day} ${monthNames[monday.add(const Duration(days: 6)).month - 1]}', title: 'Ma semaine'),
-        Text('tout se remplit depuis le feu de camp', style: hand(20, pal.soft)),
         const SizedBox(height: 10),
         Table(
           columnWidths: const {0: FixedColumnWidth(122), 8: FixedColumnWidth(78)},
@@ -106,7 +105,6 @@ class WeekGrid extends StatelessWidget {
           ],
         ),
         Label('Victoires de la semaine', pal.soft),
-        if (wins.isEmpty) Text('elles apparaîtront ici, depuis tes soirs', style: hand(20, pal.soft)),
         for (final w in wins) Text('${w.$1} · ${w.$2}', style: hand(23, pal.ink)),
         Label('Un mot pour cette semaine', pal.soft),
         HandField(
@@ -495,7 +493,6 @@ class WeekGoalBox extends StatelessWidget {
                 }),
               ),
             const Spacer(),
-            Help('semaine', 'demandé chaque soir'),
           ]),
         ]),
       ),

@@ -52,7 +52,6 @@ class _AtelierState extends State<Atelier> {
       case 0:
         final colors = store.settings.palette.where((c) => c != 0xFFFFFFFF).toList();
         content = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Choisis un rouleau, puis tire-le sur la page.', style: body(13, pal.soft)),
           for (final pat in washiPatterns) ...[
             section(washiNames[pat] ?? pat),
             Wrap(spacing: 8, runSpacing: 8, children: [
@@ -252,7 +251,6 @@ class _AtelierState extends State<Atelier> {
             child: const Text('Utiliser pour toutes les pages de ce type'),
           ),
           section('Ma palette'),
-          Text('Touche une couleur pour la changer. Elle sert pour le washi, les cadres, le stylo.', style: body(12, pal.soft)),
           const SizedBox(height: 6),
           Wrap(spacing: 8, runSpacing: 8, children: [
             for (var i = 0; i < store.settings.palette.length; i++)

@@ -81,7 +81,6 @@ class DayMorning extends StatelessWidget {
               constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.8),
               child: ListView(shrinkWrap: true, padding: const EdgeInsets.all(20), children: [
                 Text(title, style: titleFont(22, pal.ink)),
-                Text('Rien n’est en retard : tu choisis ce qui compte encore.', style: body(13, pal.soft)),
                 const SizedBox(height: 10),
                 if (items.isEmpty) Text('Tout est trié ✨', style: hand(26, pal.acc)),
                 for (final e in items)

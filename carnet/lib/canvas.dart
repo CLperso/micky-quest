@@ -164,12 +164,11 @@ class PageSheet extends StatefulWidget {
   final double tilt;
   final void Function(List<String> lines)? onInkLines;
   final bool flat; // dans l'agenda : pas d'ombre, coins discrets
-  final bool ornaments;
   final bool bare; // sans marges (couverture)
   final Color? paperOverride;
   final int half; // double page : -1 = page de gauche, 1 = page de droite (bords du milieu droits)
   const PageSheet(
-      {super.key, required this.pageKey, required this.child, this.tilt = 0, this.onInkLines, this.flat = false, this.ornaments = true, this.bare = false, this.paperOverride, this.half = 0});
+      {super.key, required this.pageKey, required this.child, this.tilt = 0, this.onInkLines, this.flat = false, this.bare = false, this.paperOverride, this.half = 0});
 
   @override
   State<PageSheet> createState() => _PageSheetState();
@@ -209,17 +208,6 @@ class _PageSheetState extends State<PageSheet> {
     final paper = store.paper(widget.pageKey);
     final decos = store.pageDecos(widget.pageKey);
     final focused = desk.focusPage == widget.pageKey && desk.mode == Mode.deco;
-    if (widget.ornaments && !widget.bare && !isJournalPage(widget.pageKey) && !store.seeded.contains(widget.pageKey)) {
-      final key = widget.pageKey;
-      WidgetsBinding.instance.addPostFrameCallback((_) => store.seedPage(key, seedDoodles(key, store.settings.decoLevel)));
-    }
-    // le post-it des signes du bullet journal, sur chaque page du jour (on peut le déplacer, le recolorer, l'enlever)
-    if (store.settings.signsPostit && widget.pageKey.startsWith('day:') && widget.pageKey.endsWith(':L') && !store.seeded.contains('postit:${widget.pageKey}')) {
-      final key = widget.pageKey;
-      WidgetsBinding.instance.addPostFrameCallback((_) => store.seedPage('postit:$key', [
-            Deco(page: key, type: 'postit', x: pageW - 104, y: pageH - 150, w: 150, h: 172, rot: 0.05, style: {'color': 0xFFF6E7A8}),
-          ]));
-    }
     final paperColor = widget.paperOverride ?? (paper.color == 0 ? pal.paper : Color(paper.color));
     final darkPaper = paperColor.computeLuminance() < 0.3;
 
@@ -587,7 +575,8 @@ class DoodlePainter extends CustomPainter {
   bool shouldRepaint(DoodlePainter o) => o.kind != kind || o.pal != pal || o.color != color;
 }
 
-/// Les petits dessins posés d'office sur une nouvelle page, selon le niveau de déco.
+/// Les petits dessins que l'appli posait d'office sur chaque page. On ne les pose plus :
+/// la liste sert à reconnaître ceux qui restent, pour les enlever.
 List<Deco> seedDoodles(String page, double level) {
   if (level <= 0.3) return [];
   final right = page.endsWith(':R');

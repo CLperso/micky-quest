@@ -11,7 +11,6 @@ import 'cover.dart';
 const _libTexts = [
   ('lib.over', 'Petit titre', 'ma bibliothèque'),
   ('lib.title', 'Titre', 'Mes carnets'),
-  ('lib.hint', 'Aide', 'Touche un carnet pour le régler, deux fois pour l’ouvrir.'),
 ];
 
 const _kinds = {'agenda': 'agenda (jour, semaine, mois, futur)', 'journal': 'journal (une double page par jour)', 'pages': 'carnet de pages libres'};
@@ -184,7 +183,7 @@ class NotebookDetail extends StatelessWidget {
     final store = StoreScope.of(context);
     final pal = palOf(context);
     final n = store.notebooks[id];
-    if (n == null || n.del) return Center(child: Text('Choisis un carnet ✿', style: hand(26, pal.soft)));
+    if (n == null || n.del) return const SizedBox.expand();
     final base = const {'agenda', 'journal', 'pages'}.contains(n.id);
     final count = n.kind == 'pages' ? '${store.nbPages(n.id).length} pages' : (n.kind == 'journal' ? 'une double page par jour' : 'jour · semaine · mois · futur · suivis · objectifs');
     final infos = [('nb.${n.id}.kind', 'Description', _kinds[n.kind] ?? ''), ('nb.${n.id}.count', 'Contenu', count)];

@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'canvas.dart' show seedDoodles;
+import 'canvas.dart' show pageH, pageW, seedDoodles;
 import 'model.dart';
 
 const _key = 'carnet_v1';
@@ -70,14 +70,21 @@ class Store extends ChangeNotifier {
     trackers['anxiety']?.low = true;
     _migrateColls();
     _seedNotebooks();
-    _clearJournalSeeds();
+    _clearSeeds();
   }
 
-  /// Enlève des journaux les petits dessins que l'appli y posait d'office (jamais ce qui a été ajouté ou déplacé).
-  void _clearJournalSeeds() {
+  /// Enlève les petits dessins et le post-it des signes que l'appli posait d'office sur les pages
+  /// (jamais ce qui a été ajouté, déplacé ou recoloré).
+  void _clearSeeds() {
+    bool near(double a, double b) => (a - b).abs() < 1;
     for (final d in decos.values) {
-      if (d.del || d.type != 'doodle' || d.rot != 0 || !isJournalPage(d.page)) continue;
-      if (seedDoodles(d.page, 2).any((s) => s.style['kind'] == d.style['kind'] && (s.x - d.x).abs() < 1 && (s.y - d.y).abs() < 1 && (s.w - d.w).abs() < 1)) {
+      if (d.del) continue;
+      final auto = switch (d.type) {
+        'doodle' => d.rot == 0 && d.style.length == 1 && seedDoodles(d.page, 2).any((s) => s.style['kind'] == d.style['kind'] && near(s.x, d.x) && near(s.y, d.y) && near(s.w, d.w)),
+        'postit' => d.page.startsWith('day:') && d.rot == 0.05 && near(d.x, pageW - 104) && near(d.y, pageH - 150) && d.style.length == 1 && d.style['color'] == 0xFFF6E7A8,
+        _ => false,
+      };
+      if (auto) {
         d.del = true;
         d.mod = nowMs();
       }
@@ -227,7 +234,7 @@ class Store extends ChangeNotifier {
 
   Future<void> mergeRemote(Map<String, dynamic> j) async {
     _apply(j);
-    _clearJournalSeeds();
+    _clearSeeds();
     await save();
     await saveImages();
     notifyListeners();
@@ -696,17 +703,6 @@ class Store extends ChangeNotifier {
   }
 
   // ---------- petits dessins d'office ----------
-  Future<void> seedPage(String page, List<Deco> l) async {
-    if (seeded.contains(page)) return;
-    seeded.add(page);
-    var z = topZ(page);
-    for (final d in l) {
-      d.z = z++;
-      decos[d.id] = d;
-    }
-    await commit();
-  }
-
   // ---------- calques ----------
   Guide? guide(String page) {
     final g = guides[page];

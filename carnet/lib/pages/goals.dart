@@ -68,7 +68,6 @@ class GoalsIndex extends StatelessWidget {
           ),
         OutlinedButton.icon(onPressed: () => editGoal(context, null), icon: const Icon(Icons.add_rounded), label: const Text('Un objectif')),
         const SizedBox(height: 6),
-        Help('objectifs', 'Appui long sur un objectif pour le modifier.'),
       ]),
     );
   }
@@ -85,7 +84,7 @@ class GoalDetail extends StatelessWidget {
     final pal = palOf(context);
     final g = store.goals[goalId];
     if (g == null || g.del) {
-      return Center(child: Text('Choisis un objectif à gauche', style: hand(26, pal.soft)));
+      return const SizedBox.expand();
     }
     final now = DateTime.now();
     final first = DateTime(now.year, now.month, 1);
@@ -238,7 +237,6 @@ class CollIndex extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 8),
-        Help('collections', 'Appui long sur une collection pour la renommer.'),
       ]),
     );
   }
@@ -253,7 +251,7 @@ class CollPage extends StatelessWidget {
     final store = StoreScope.of(context);
     final pal = palOf(context);
     final c = store.colls[collId];
-    if (c == null || c.del) return Center(child: Text('Choisis une collection à gauche', style: hand(26, pal.soft)));
+    if (c == null || c.del) return const SizedBox.expand();
     return SingleChildScrollView(
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         PageTitle(over: 'collection', title: '${c.emoji} ${c.title}'),

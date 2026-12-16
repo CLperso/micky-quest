@@ -130,25 +130,6 @@ class StylePanel extends StatelessWidget {
                 save();
               }),
             ]),
-            lab('Niveau de déco'),
-            Text('Les petits dessins (étoiles, lune, branche, nœud…) posés d’office sur les nouvelles pages. Ce sont des stickers : en mode déco tu peux les déplacer, les recolorer ou les enlever, et en ajouter depuis l’atelier.', style: body(11.5, pal.soft, w: FontWeight.w600)),
-            Slider(
-              value: st.decoLevel,
-              min: 0,
-              max: 2,
-              divisions: 4,
-              activeColor: pal.acc,
-              onChanged: (v) {
-                st.decoLevel = v;
-                store.refresh();
-              },
-              onChangeEnd: (_) => save(),
-            ),
-            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-              Text('épuré', style: body(11, pal.soft, w: FontWeight.w800)),
-              Text('doux', style: body(11, pal.soft, w: FontWeight.w800)),
-              Text('kawaii à fond', style: body(11, pal.soft, w: FontWeight.w800)),
-            ]),
             lab('Couverture'),
             Wrap(spacing: 8, runSpacing: 8, children: [
               for (final e in coverStyles.entries)
@@ -255,17 +236,6 @@ class StylePanel extends StatelessWidget {
                 icon: const Icon(Icons.add_rounded),
                 label: const Text('une couleur'),
               ),
-            ),
-            lab('Bullet journal'),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text('Post-it des signes sur les pages du jour', style: body(14, pal.ink)),
-              subtitle: Text('Tu peux le déplacer, le recolorer ou l’enlever en mode déco.', style: body(12, pal.soft, w: FontWeight.w600)),
-              value: st.signsPostit,
-              onChanged: (v) {
-                st.signsPostit = v;
-                save();
-              },
             ),
             lab('Stylet'),
             SwitchListTile(

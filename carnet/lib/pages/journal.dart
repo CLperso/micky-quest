@@ -37,7 +37,6 @@ class JournalFree extends StatelessWidget {
     return SingleChildScrollView(
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         PageTitle(id: 'jrn.L', over: '{jour} {n} {mois}', title: 'Expression libre', vars: dayVars(d)),
-        Text('Tu écris ce qui vient, sans relire ni corriger. Pas de question, pas de cadre.', style: body(11.5, pal.soft, w: FontWeight.w700)),
         const SizedBox(height: 8),
         if (!hasFree)
           _EntryView(
@@ -244,8 +243,6 @@ class JournalIdeas extends StatelessWidget {
               Text(top[i].key, style: titleFont(16 + 16 * top[i].value / maxC, wcols[i % wcols.length]).copyWith(fontStyle: FontStyle.italic)),
           ]),
         ],
-        if (past == null && top.isEmpty)
-          Help('mots', 'Plus tu écris, plus cette page se remplit : une phrase d’il y a un mois, et les mots qui reviennent.'),
       ]),
     );
   }
@@ -425,7 +422,6 @@ class _JournalLockState extends State<JournalLock> {
               key('', onTap: () => setState(() => _code = _code.isEmpty ? '' : _code.substring(0, _code.length - 1)), child: Icon(Icons.backspace_outlined, color: pal.ink, size: 22)),
             ]),
             const SizedBox(height: 10),
-            Help('verrou', 'Le journal se reverrouille dès que tu changes d’onglet.', align: TextAlign.center),
           ]),
         ),
       ),

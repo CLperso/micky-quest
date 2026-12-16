@@ -27,7 +27,6 @@ class FreeIndex extends StatelessWidget {
     return SingleChildScrollView(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         PageTitle(id: 'pages.$nb', over: 'tout ce que je garde', title: book?.title ?? 'Mes pages'),
-        Help('pages', 'Chaque page s’écrit, se dessine, se décore (cadres, washi…) et continue vers le bas. Appui long : renommer, déplacer, supprimer.'),
         const SizedBox(height: 14),
         Wrap(spacing: 12, runSpacing: 14, children: [
           for (final p in pages)
@@ -173,7 +172,7 @@ class FreePageView extends StatelessWidget {
     final pal = palOf(context);
     final p = store.freePages[id];
     if (p == null || p.del) {
-      return Center(child: Text('Crée une page à gauche ✿', style: hand(26, pal.soft)));
+      return const SizedBox.expand();
     }
     // une page faite d'un modèle porte déjà son titre décoré : on garde juste un petit nom discret
     final styled = store.pageDecos('free:$id').any((d) => d.type == 'text' || d.type == 'shape');

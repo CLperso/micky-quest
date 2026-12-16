@@ -254,7 +254,6 @@ class _IndexSheetState extends State<_IndexSheet> {
       initialChildSize: .85,
       builder: (ctx, sc) => ListView(controller: sc, padding: const EdgeInsets.fromLTRB(22, 16, 22, 30), children: [
         Text('Index', style: titleFont(34, pal.ink)),
-        Text('Tout est gardé. Touche un jour ou une page pour y aller.', style: body(12, pal.soft, w: FontWeight.w700)),
         const SizedBox(height: 10),
         TextField(
           decoration: InputDecoration(
