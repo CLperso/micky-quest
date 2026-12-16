@@ -626,7 +626,7 @@ class Store extends ChangeNotifier {
     if (_undo.isEmpty) return;
     final (page, dj, ij, added, at) = _undo.removeLast();
     if (added != null) {
-      final l = ink(page).strokes;
+      final l = this.ink(page).strokes;
       if (!l.remove(added) && at < l.length) l.removeAt(at);
       await touchInk(page);
       return;
