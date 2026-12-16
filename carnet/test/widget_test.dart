@@ -88,6 +88,14 @@ void main() {
     await tester.tap(find.text('Agenda').first);
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('Couverture'), findsNothing);
+    // à la verticale, les vues de l'agenda restent visibles
+    await tester.binding.setSurfaceSize(const Size(820, 1180));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Mois'));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byTooltip('Choisir un mois'), findsOneWidget);
+    await tester.binding.setSurfaceSize(const Size(1400, 1000));
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.byTooltip('Autres vues'));
     await tester.pumpAndSettle(const Duration(milliseconds: 100));
     await tester.tap(find.text('Suivis').last);

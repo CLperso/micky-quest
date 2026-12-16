@@ -495,8 +495,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     /// Le nom d'une vue, dans le menu.
     PopupMenuItem<int> viewItem(int t) => PopupMenuItem(value: t, child: Text(tabNames[t], style: body(14, t == tab ? pal.acc : pal.ink, w: FontWeight.w800)));
 
-    Widget viewPicker(bool wide) => Row(mainAxisSize: MainAxisSize.min, children: [
-          if (wide && views.length > 1)
+    /// Jour, Semaine, Mois, Futur : toujours visibles, dans l'en-tête ou juste dessous si la place manque.
+    List<Widget> viewPills() => [
             for (final t in views)
               InkWell(
                 borderRadius: BorderRadius.circular(999),
@@ -507,12 +507,16 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                   child: Text(tabNames[t], style: body(13, t == tab ? pal.ink : pal.soft, w: FontWeight.w800)),
                 ),
               ),
+        ];
+
+    Widget viewPicker(bool wide) => Row(mainAxisSize: MainAxisSize.min, children: [
+          if (wide && views.length > 1) ...viewPills(),
           PopupMenuButton<int>(
             tooltip: 'Autres vues',
             color: pal.card,
-            icon: Icon(wide && views.length > 1 ? Icons.more_horiz_rounded : Icons.expand_more_rounded, color: more.contains(tab) ? pal.acc : pal.soft),
+            icon: Icon(views.length > 1 ? Icons.more_horiz_rounded : Icons.expand_more_rounded, color: more.contains(tab) ? pal.acc : pal.soft),
             onSelected: _setTab,
-            itemBuilder: (_) => [for (final t in [if (!wide || views.length == 1) ...views, ...more]) viewItem(t)],
+            itemBuilder: (_) => [for (final t in [if (views.length == 1) ...views, ...more]) viewItem(t)],
           ),
         ]);
 
@@ -624,6 +628,11 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             body: SafeArea(
               child: Column(children: [
                 header,
+                if (tab != tLib && views.length > 1 && MediaQuery.sizeOf(context).width < 1060)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: FittedBox(fit: BoxFit.scaleDown, child: Row(mainAxisSize: MainAxisSize.min, children: viewPills())),
+                  ),
                 Expanded(
                   child: LayoutBuilder(builder: (context, box) {
                     final wide = box.maxWidth >= 900;
