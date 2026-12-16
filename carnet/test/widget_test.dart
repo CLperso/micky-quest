@@ -160,7 +160,7 @@ void main() {
   });
 
   testWidgets('la main posée seule ne bouge pas la page quand elle est verrouillée', (tester) async {
-    Widget box(bool fingers) => MaterialApp(home: ZoomBox(fingers: fingers, child: const SizedBox.expand(key: Key('page'), child: ColoredBox(color: Color(0xFFFFFFFF)))));
+    Widget box(bool fingers) => MaterialApp(home: Material(child: ZoomBox(fingers: fingers, child: const SizedBox.expand(key: Key('page'), child: ColoredBox(color: Color(0xFFFFFFFF))))));
     double width() => tester.getBottomRight(find.byKey(const Key('page'))).dx - tester.getTopLeft(find.byKey(const Key('page'))).dx;
     Future<void> pinch() async {
       final a = await tester.startGesture(const Offset(300, 300), pointer: 11);

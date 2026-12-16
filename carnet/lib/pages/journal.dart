@@ -29,7 +29,6 @@ class JournalFree extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
-    final pal = palOf(context);
     final d = parseDay(day);
     final list = store.dayJournal(day);
     final hasFree = list.any((j) => j.kind == 'libre');

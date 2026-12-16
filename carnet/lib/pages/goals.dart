@@ -81,7 +81,6 @@ class GoalDetail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
-    final pal = palOf(context);
     final g = store.goals[goalId];
     if (g == null || g.del) {
       return const SizedBox.expand();
@@ -249,7 +248,6 @@ class CollPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
-    final pal = palOf(context);
     final c = store.colls[collId];
     if (c == null || c.del) return const SizedBox.expand();
     return SingleChildScrollView(
