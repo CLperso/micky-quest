@@ -104,6 +104,15 @@ class Desk extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// En mode écriture, la main ne fait rien bouger, sauf si on l'a demandé avec « Bouger ».
+  /// Reposer le stylet reverrouille la page.
+  bool handMoves = false;
+  void setHandMoves(bool v) {
+    if (handMoves == v) return;
+    handMoves = v;
+    notifyListeners();
+  }
+
   void setNibAngle(double v) {
     nibAngle = v;
     notifyListeners();

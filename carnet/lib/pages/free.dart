@@ -242,8 +242,9 @@ class FreeSheets extends StatelessWidget {
     final pal = palOf(context);
     final p = store.freePages[id];
     final n = p?.sheets ?? 1;
-    // au stylet seul, le doigt fait défiler ; sinon on ne défile pas pendant qu'on dessine
-    final canScroll = desk.mode != Mode.pen || store.settings.stylusOnly;
+    // pendant qu'on écrit, la main posée ne doit pas faire glisser la feuille sous le stylet :
+    // elle ne défile qu'avec « Bouger »
+    final canScroll = desk.mode != Mode.pen || desk.handMoves;
     // le stylet écrit toujours, il ne fait jamais défiler la page : seul le doigt (ou la souris) la fait défiler
     return ScrollConfiguration(
       behavior: ScrollConfiguration.of(context).copyWith(dragDevices: {PointerDeviceKind.touch, PointerDeviceKind.trackpad, PointerDeviceKind.mouse}),

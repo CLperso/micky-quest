@@ -816,6 +816,7 @@ class _Planner extends StatelessWidget {
               ? Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 560), child: cover!))
               : ZoomBox(
                   enabled: zoom,
+                  fingers: DeskScope.of(context).handMoves || !store.settings.stylusOnly,
                   child: GestureDetector(
                     onHorizontalDragEnd: onSwipe == null
                         ? null

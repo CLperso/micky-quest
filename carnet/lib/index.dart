@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -104,7 +105,12 @@ class _DayStripState extends State<DayStrip> {
             final strokes = (store.inks['${widget.pagePrefix}:$k:L']?.strokes.length ?? 0) + (store.inks['${widget.pagePrefix}:$k:R']?.strokes.length ?? 0);
             final lines = min(5, (strokes / 6).ceil() + (widget.pagePrefix == 'day' ? store.dayEntries(k).length : 0));
             return GestureDetector(
-              onTap: () => widget.onPick(d),
+              // en écrivant, la main posée sur la bande ne change pas de jour
+              onTapUp: (t) {
+                final desk = DeskScope.of(context);
+                if (t.kind == PointerDeviceKind.touch && desk.mode == Mode.pen && !desk.handMoves && store.settings.stylusOnly) return;
+                widget.onPick(d);
+              },
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 4),
                 child: Column(children: [

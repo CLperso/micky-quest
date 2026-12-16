@@ -241,7 +241,7 @@ class StylePanel extends StatelessWidget {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: Text('Écrire seulement au stylet', style: body(14, pal.ink)),
-              subtitle: Text('Les doigts servent à zoomer et à se déplacer.', style: body(12, pal.soft, w: FontWeight.w600)),
+              subtitle: Text('La main posée ne fait rien bouger. « Bouger », dans la trousse, permet de zoomer et de déplacer la page aux doigts.', style: body(12, pal.soft, w: FontWeight.w600)),
               value: st.stylusOnly,
               onChanged: (v) {
                 st.stylusOnly = v;

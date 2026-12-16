@@ -159,6 +159,29 @@ void main() {
     }
   });
 
+  testWidgets('la main posée seule ne bouge pas la page quand elle est verrouillée', (tester) async {
+    Widget box(bool fingers) => MaterialApp(home: ZoomBox(fingers: fingers, child: const SizedBox.expand(key: Key('page'), child: ColoredBox(color: Color(0xFFFFFFFF)))));
+    double width() => tester.getBottomRight(find.byKey(const Key('page'))).dx - tester.getTopLeft(find.byKey(const Key('page'))).dx;
+    Future<void> pinch() async {
+      final a = await tester.startGesture(const Offset(300, 300), pointer: 11);
+      final b = await tester.startGesture(const Offset(400, 300), pointer: 12);
+      await a.moveBy(const Offset(-100, 0));
+      await b.moveBy(const Offset(100, 0));
+      await a.up();
+      await b.up();
+      await tester.pump();
+    }
+
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 700))); // le stylet du test précédent est loin
+    await tester.pumpWidget(box(false));
+    final w0 = width();
+    await pinch();
+    expect(width(), w0);
+    await tester.pumpWidget(box(true));
+    await pinch();
+    expect(width(), greaterThan(w0 * 1.5));
+  });
+
   testWidgets('journal : décors d’office enlevés, jours écrits retrouvés, annuler un trait', (tester) async {
     final store = Store();
     await tester.runAsync(() async {

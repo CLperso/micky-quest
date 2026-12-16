@@ -366,6 +366,14 @@ class InkLayer extends StatefulWidget {
 
 bool isPen(PointerEvent e) => e.kind == PointerDeviceKind.stylus || e.kind == PointerDeviceKind.invertedStylus;
 
+/// Le stylet est-il posé ou tout près de l'écran ? Partagé entre toutes les pages.
+class PenGuard {
+  static bool down = false;
+  static DateTime _at = DateTime(2000);
+  static void seen() => _at = DateTime.now();
+  static bool get near => down || DateTime.now().difference(_at).inMilliseconds < 600;
+}
+
 /// Le trait en cours, sur sa propre couche : seul lui est redessiné pendant qu'on écrit,
 /// donc il suit la pointe aussi vite sur une page pleine que sur une page vide.
 class _LivePainter extends CustomPainter {
@@ -479,16 +487,17 @@ class _InkLayerState extends State<InkLayer> {
   double _guideX0 = 0.5, _guideY0 = 0.3;
 
   bool _accept(PointerEvent e, Store store) {
-    final stylus = e.kind == PointerDeviceKind.stylus || e.kind == PointerDeviceKind.invertedStylus;
-    if (stylus || e.kind == PointerDeviceKind.mouse) return true;
-    return !store.settings.stylusOnly;
+    if (isPen(e) || e.kind == PointerDeviceKind.mouse) return true;
+    // jamais une paume reconnue comme telle par la tablette (type « unknown »)
+    return e.kind == PointerDeviceKind.touch && !store.settings.stylusOnly;
   }
 
   List<Stroke> _strokes(Store store) => store.ink(widget.pageKey).strokes;
 
   void _down(PointerDownEvent e, Store store, Desk desk) {
     if (e.kind == PointerDeviceKind.touch) {
-      if (_penDown) return; // la paume posée pendant qu'on écrit ne compte pas
+      // la main posée ne compte pas : ni quand seul le stylet écrit, ni quand il est près de l'écran
+      if (store.settings.stylusOnly || PenGuard.near) return;
       _touches.add(e.pointer);
       if (_touches.length > 1) {
         // deux doigts : c'est un zoom, pas un trait
@@ -510,6 +519,7 @@ class _InkLayerState extends State<InkLayer> {
     if (!_accept(e, store) || _pointer != null) return;
     _pointer = e.pointer;
     _penDown = isPen(e);
+    if (_penDown) desk.setHandMoves(false);
     desk.focus(widget.pageKey);
     final pos = e.localPosition;
     final erase = desk.tool == 'gomme' || e.kind == PointerDeviceKind.invertedStylus || (e.buttons & kSecondaryButton) != 0;
@@ -892,7 +902,7 @@ class PenBar extends StatelessWidget {
     }
 
     Widget tool(String id, IconData icon, String name, {VoidCallback? onTap}) {
-      final on = desk.tool == id;
+      final on = desk.tool == id || (id == 'bouger' && desk.handMoves);
       return Tooltip(
         message: name,
         child: InkWell(
@@ -1018,6 +1028,7 @@ class PenBar extends StatelessWidget {
               ),
           ]),
           _sep(pal),
+          if (store.settings.stylusOnly) tool('bouger', Icons.pan_tool_outlined, 'Bouger', onTap: () => desk.setHandMoves(!desk.handMoves)),
           tool('pot', Icons.format_color_fill_rounded, 'Remplir'),
           tool('gomme', Icons.auto_fix_normal_outlined, 'Gomme'),
           tool('lasso', Icons.gesture_rounded, 'Lasso'),
@@ -1106,7 +1117,8 @@ class _NibIcon extends CustomPainter {
 class ZoomBox extends StatefulWidget {
   final Widget child;
   final bool enabled;
-  const ZoomBox({super.key, required this.child, this.enabled = true});
+  final bool fingers; // les doigts peuvent zoomer et déplacer ; sinon la page reste exactement où elle est
+  const ZoomBox({super.key, required this.child, this.enabled = true, this.fingers = true});
   @override
   State<ZoomBox> createState() => _ZoomBoxState();
 }
@@ -1116,15 +1128,10 @@ class _ZoomBoxState extends State<ZoomBox> {
   double _s = 1, _s0 = 1, _d0 = 1;
   Offset _o = Offset.zero, _o0 = Offset.zero, _f0 = Offset.zero;
   Size _size = Size.zero;
-  bool _pen = false;
-  DateTime _penAt = DateTime(2000);
-
-  /// Stylet posé, ou tout près de l'écran : la main ne doit pas faire bouger la page sous la pointe.
-  bool get _penNear => _pen || DateTime.now().difference(_penAt).inMilliseconds < 600;
 
   void _penTouch(bool down) {
-    _pen = down;
-    _penAt = DateTime.now();
+    PenGuard.down = down;
+    PenGuard.seen();
     _t.clear();
   }
 
@@ -1148,6 +1155,7 @@ class _ZoomBoxState extends State<ZoomBox> {
   @override
   void didUpdateWidget(ZoomBox old) {
     super.didUpdateWidget(old);
+    if (!widget.fingers) _t.clear();
     if (!widget.enabled && _s != 1) {
       _s = 1;
       _o = Offset.zero;
@@ -1162,11 +1170,13 @@ class _ZoomBoxState extends State<ZoomBox> {
         Listener(
           behavior: HitTestBehavior.translucent,
           onPointerHover: (e) {
-            if (isPen(e)) _penAt = DateTime.now();
+            if (!isPen(e)) return;
+            PenGuard.seen();
+            _t.clear(); // la main déjà posée cesse d'agir dès que le stylet approche
           },
           onPointerDown: (e) {
             if (isPen(e)) _penTouch(true);
-            if (!widget.enabled || e.kind != PointerDeviceKind.touch || _penNear) return;
+            if (!widget.enabled || !widget.fingers || e.kind != PointerDeviceKind.touch || PenGuard.near) return;
             _t[e.pointer] = e.localPosition;
             _begin();
           },
