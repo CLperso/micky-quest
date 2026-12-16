@@ -495,7 +495,7 @@ class WeekGoalBox extends StatelessWidget {
                 }),
               ),
             const Spacer(),
-            Text('demandé chaque soir', style: body(10.5, pal.soft, w: FontWeight.w700)),
+            Help('semaine', 'demandé chaque soir'),
           ]),
         ]),
       ),

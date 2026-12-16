@@ -245,7 +245,7 @@ class JournalIdeas extends StatelessWidget {
           ]),
         ],
         if (past == null && top.isEmpty)
-          Text('Plus tu écris, plus cette page se remplit : une phrase d’il y a un mois, et les mots qui reviennent.', style: body(12, pal.soft, w: FontWeight.w700)),
+          Help('mots', 'Plus tu écris, plus cette page se remplit : une phrase d’il y a un mois, et les mots qui reviennent.'),
       ]),
     );
   }
@@ -270,7 +270,6 @@ class JournalPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
-    final pal = palOf(context);
     final d = parseDay(day);
     final typed = store.dayJournal(day).where((j) => j.text.trim().isNotEmpty).toList();
     if (!left) return const SizedBox.expand();
@@ -282,7 +281,6 @@ class JournalPage extends StatelessWidget {
           padding: const EdgeInsets.only(top: 6),
           child: Text(j.text, style: hand(21, const Color(0xFF5A4A6A))),
         ),
-      if (typed.isEmpty) Text('écris ce qui vient, au stylet, n’importe où', style: body(11, pal.soft, w: FontWeight.w700)),
     ]);
   }
 }
@@ -427,7 +425,7 @@ class _JournalLockState extends State<JournalLock> {
               key('', onTap: () => setState(() => _code = _code.isEmpty ? '' : _code.substring(0, _code.length - 1)), child: Icon(Icons.backspace_outlined, color: pal.ink, size: 22)),
             ]),
             const SizedBox(height: 10),
-            Text('Le journal se reverrouille dès que tu changes d’onglet. Micky n’y a pas accès.', textAlign: TextAlign.center, style: body(11, pal.soft, w: FontWeight.w700)),
+            Help('verrou', 'Le journal se reverrouille dès que tu changes d’onglet.', align: TextAlign.center),
           ]),
         ),
       ),

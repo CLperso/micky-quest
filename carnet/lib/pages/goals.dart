@@ -68,7 +68,7 @@ class GoalsIndex extends StatelessWidget {
           ),
         OutlinedButton.icon(onPressed: () => editGoal(context, null), icon: const Icon(Icons.add_rounded), label: const Text('Un objectif')),
         const SizedBox(height: 6),
-        Text('Appui long sur un objectif pour le modifier.', style: body(11, pal.soft)),
+        Help('objectifs', 'Appui long sur un objectif pour le modifier.'),
       ]),
     );
   }
@@ -238,7 +238,7 @@ class CollIndex extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 8),
-        Text('Appui long sur une collection pour la renommer.', style: body(11, pal.soft)),
+        Help('collections', 'Appui long sur une collection pour la renommer.'),
       ]),
     );
   }

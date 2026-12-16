@@ -27,7 +27,7 @@ class FreeIndex extends StatelessWidget {
     return SingleChildScrollView(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         PageTitle(id: 'pages.$nb', over: 'tout ce que je garde', title: book?.title ?? 'Mes pages'),
-        Text('Chaque page s’écrit, se dessine, se décore (cadres, washi…) et continue vers le bas. Appui long : renommer, déplacer, supprimer.', style: body(11.5, pal.soft, w: FontWeight.w600)),
+        Help('pages', 'Chaque page s’écrit, se dessine, se décore (cadres, washi…) et continue vers le bas. Appui long : renommer, déplacer, supprimer.'),
         const SizedBox(height: 14),
         Wrap(spacing: 12, runSpacing: 14, children: [
           for (final p in pages)

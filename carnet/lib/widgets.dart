@@ -90,6 +90,23 @@ class ELabel extends StatelessWidget {
   }
 }
 
+/// Petite phrase d'aide sur une page : un toucher pour la changer, ou la vider pour l'enlever.
+class Help extends StatelessWidget {
+  final String id, def;
+  final TextAlign? align;
+  const Help(this.id, this.def, {super.key, this.align});
+  @override
+  Widget build(BuildContext context) {
+    final t = StoreScope.of(context).text('aide.$id', def);
+    if (t.isEmpty) return const SizedBox.shrink();
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _editable(context) ? () => editTexts(context, [('aide.$id', 'Aide', def)]) : null,
+      child: Text(t, textAlign: align, style: body(11.5, palOf(context).soft, w: FontWeight.w600)),
+    );
+  }
+}
+
 /// Titre de page. Avec un [id], le titre et le sous-titre se modifient d'un toucher.
 class PageTitle extends StatelessWidget {
   final String over;

@@ -189,7 +189,7 @@ class _EveningQuestionsState extends State<EveningQuestions> {
               ),
           ]),
           const SizedBox(height: 18),
-          Text('Touche un suivi pour changer ta réponse. Tu peux aussi tout raconter à Micky : elle répond à ta place et tu valides.', style: body(12, pal.soft, w: FontWeight.w700)),
+          Text('Touche un suivi pour changer ta réponse.', style: body(12, pal.soft, w: FontWeight.w700)),
           const SizedBox(height: 10),
           manage,
         ]),
