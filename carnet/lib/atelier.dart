@@ -1,4 +1,8 @@
 
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -6,6 +10,7 @@ import 'art.dart';
 import 'canvas.dart';
 import 'kit.dart';
 import 'model.dart';
+import 'packs.dart';
 import 'stickers.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -23,7 +28,71 @@ class _AtelierState extends State<Atelier> {
   static const _tabs = ['Washi', 'Stickers', 'Cadres', 'Texte', 'Papier', 'Favoris', 'Modèles'];
   static const _order = [6, 1, 0, 2, 3, 4, 5];
 
+  bool _importing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    Packs.load().then((_) {
+      if (mounted && Packs.all.isNotEmpty) setState(() => _kit = 'p:${Packs.all.keys.first}');
+    });
+  }
+
   String _page(Desk desk) => desk.focusPage;
+
+  Future<void> _import() async {
+    final say = ScaffoldMessenger.of(context);
+    final files = await openFiles();
+    if (files.isEmpty || !mounted) return;
+    setState(() => _importing = true);
+    String? pack;
+    var n = 0;
+    try {
+      for (final f in files) {
+        final (p, k) = await Packs.import(f.name, await f.readAsBytes());
+        pack ??= p;
+        n += k;
+      }
+    } catch (e) {
+      debugPrint('Import : $e');
+    }
+    if (mounted) {
+      setState(() {
+        _importing = false;
+        if (pack != null) _kit = 'p:$pack';
+      });
+    }
+    say.showSnackBar(SnackBar(content: Text(n == 0 ? 'Aucun sticker trouvé : choisis un fichier .zip ou des images' : '$n stickers ajoutés')));
+  }
+
+  /// Colle un sticker importé, à ses proportions, sans bord ni ombre ajoutés.
+  Future<void> _placeMine(Store store, Desk desk, String pack, String name, Uint8List b) async {
+    final page = _page(desk);
+    if (page.isEmpty) return _place(store, desk, Deco(page: '', type: 'image'));
+    final im = await decodeImageFromList(b);
+    final k = 180 / max(im.width, im.height);
+    final w = im.width * k, h = im.height * k;
+    im.dispose();
+    final id = await store.addImage(encodeImage(b), as: 'stk-$pack-$name-${b.length}');
+    await _place(store, desk, Deco(page: page, type: 'image', x: 300, y: 360, w: w, h: h, style: {'img': id, 'shape': 'plain'}));
+  }
+
+  Future<void> _ask(String title, Future<void> Function() run) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(title),
+        content: const Text('Ceux déjà collés dans tes pages restent en place.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Garder')),
+          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Supprimer')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await run();
+    if (mounted) setState(() => _kit = Packs.all.containsKey(_kit.replaceFirst('p:', '')) ? _kit : artKits.keys.first);
+  }
 
   Future<void> _place(Store store, Desk desk, Deco d) async {
     if (_page(desk).isEmpty) {
@@ -72,22 +141,49 @@ class _AtelierState extends State<Atelier> {
         ]);
         break;
       case 1:
-        final mine = store.images.keys.toList();
+        final mine = store.images.keys.where((k) => !k.startsWith('stk-')).toList();
+        final pack = _kit.startsWith('p:') ? _kit.substring(2) : null;
         const others = ['Micky', 'Mes images', 'Formes simples', 'Petits dessins', 'Emojis'];
         content = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const SizedBox(height: 6),
           Wrap(spacing: 6, runSpacing: 6, children: [
-            for (final k in [...artKits.keys, ...others])
+            for (final k in [...Packs.all.keys.map((p) => 'p:$p'), ...artKits.keys, ...others])
               GestureDetector(
                 onTap: () => setState(() => _kit = k),
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
                   decoration: BoxDecoration(color: _kit == k ? pal.acc : pal.tint, borderRadius: BorderRadius.circular(999)),
-                  child: Text(k, style: body(12, _kit == k ? Colors.white : pal.ink)),
+                  child: Text(k.startsWith('p:') ? k.substring(2) : k, style: body(12, _kit == k ? Colors.white : pal.ink)),
                 ),
               ),
+            GestureDetector(
+              onTap: _importing ? null : _import,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+                decoration: BoxDecoration(borderRadius: BorderRadius.circular(999), border: Border.all(color: pal.acc)),
+                child: Text(_importing ? 'import…' : '+ importer', style: body(12, pal.acc)),
+              ),
+            ),
           ]),
           const SizedBox(height: 12),
+          if (pack != null && Packs.all[pack] != null) ...[
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final e in Packs.all[pack]!.entries)
+                GestureDetector(
+                  key: ValueKey('$pack/${e.key}'),
+                  onTap: () => _placeMine(store, desk, pack, e.key, e.value),
+                  onLongPress: () => _ask('Supprimer ce sticker ?', () => Packs.remove(pack, e.key)),
+                  child: Container(
+                    width: 78,
+                    height: 78,
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(color: pal.paper, borderRadius: BorderRadius.circular(10)),
+                    child: Image.memory(e.value, fit: BoxFit.contain, cacheWidth: 200, gaplessPlayback: true),
+                  ),
+                ),
+            ]),
+            TextButton(onPressed: () => _ask('Supprimer « $pack » ?', () => Packs.removeAll(pack)), child: Text('Supprimer cette famille', style: body(12, pal.soft))),
+          ],
           if (artKits[_kit] != null)
             Wrap(spacing: 8, runSpacing: 8, children: [
               for (final it in artKits[_kit]!)

@@ -769,8 +769,9 @@ class Store extends ChangeNotifier {
     return b;
   }
 
-  Future<String> addImage(String b64) async {
-    final id = newId();
+  Future<String> addImage(String b64, {String? as}) async {
+    final id = as ?? newId();
+    if (as != null && images[id] == b64) return id; // sticker déjà dans le carnet
     images[id] = b64;
     imageMod[id] = nowMs();
     await saveImages();

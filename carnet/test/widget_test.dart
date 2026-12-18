@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:archive/archive.dart';
+
 import 'package:carnet_micky/art.dart';
 import 'package:carnet_micky/stickers.dart';
 import 'package:carnet_micky/canvas.dart';
@@ -10,6 +12,7 @@ import 'package:carnet_micky/kit.dart';
 import 'package:carnet_micky/theme.dart';
 import 'package:carnet_micky/main.dart';
 import 'package:carnet_micky/model.dart';
+import 'package:carnet_micky/packs.dart';
 import 'package:carnet_micky/pages/cover.dart';
 import 'package:carnet_micky/pages/shelf.dart';
 import 'package:carnet_micky/store.dart';
@@ -337,5 +340,18 @@ void main() {
     for (final f in ['ligne', 'rect', 'ovale', 'fleche']) {
       expect(shapePoints(f, const Offset(0, 0), const Offset(50, 40)).first.length, greaterThan(3), reason: f);
     }
+  });
+
+  test('un zip de stickers se range par dossier', () {
+    final a = Archive()
+      ..addFile(ArchiveFile('Études/01.webp', 3, [1, 2, 3]))
+      ..addFile(ArchiveFile('../../piege/02.png', 2, [4, 5]))
+      ..addFile(ArchiveFile('__MACOSX/._01.webp', 1, [0]))
+      ..addFile(ArchiveFile('lisez-moi.txt', 1, [0]))
+      ..addFile(ArchiveFile('seul.png', 1, [9]));
+    final l = Packs.unpack('Mon paquet.zip', Uint8List.fromList(ZipEncoder().encode(a)!));
+    expect(l.map((e) => (e.$1, e.$2)).toList(), [('Études', '01.webp'), ('piege', '02.png'), ('Mon paquet', 'seul.png')]);
+    expect(l.first.$3, [1, 2, 3]);
+    expect(Packs.unpack('x.pdf', Uint8List.fromList([1, 2, 3, 4])), isEmpty);
   });
 }
