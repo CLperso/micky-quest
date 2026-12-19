@@ -1207,12 +1207,14 @@ class _DecoViewState extends State<_DecoView> {
     }
 
     const m = 64.0; // marge pour les poignées (dans la zone touchable)
+    // l'élément touché part avant que la feuille ne se mette à défiler
+    final media = MediaQuery.of(context);
     return Positioned(
       left: d.x - d.w / 2 - m,
       top: d.y - d.h / 2 - m,
       width: d.w + 2 * m,
       height: d.h + 2 * m,
-      child: IgnorePointer(
+      child: MediaQuery(data: media.copyWith(gestureSettings: const DeviceGestureSettings(touchSlop: 5)), child: IgnorePointer(
         ignoring: widget.locked,
         child: Transform.rotate(
         angle: d.rot,
@@ -1357,7 +1359,7 @@ class _DecoViewState extends State<_DecoView> {
             ),
           ],
         ]),
-      )),
+      ))),
     );
   }
 
