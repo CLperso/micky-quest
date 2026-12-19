@@ -510,7 +510,15 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     store.themeOverride = store.notebooks[tab == tLib ? shelfSel : nbId]?.theme ?? '';
     final pal = Pal.byId(store.theme);
     final (lk, lw, rk, rw, ln, rn) = _spread(store);
-    if (desk.focusPage.isEmpty || (desk.focusPage != lk && desk.focusPage != rk)) desk.focusPage = lk;
+    // la page active : celle qu'on a touchée ou vers laquelle on a glissé, parmi celles affichées
+    // (une page libre peut avoir plusieurs feuilles : free:<id>, free:<id>:2…)
+    final onLeft = desk.focusPage == lk;
+    final onRight = rk.isNotEmpty && (desk.focusPage == rk || (tab == tPages && rk != 'free:' && desk.focusPage.startsWith('$rk:')));
+    final single = rw != null && MediaQuery.sizeOf(context).width < 900; // une seule page à l'écran
+    if (single ? !(narrowPage == 0 ? onLeft : onRight) : !(onLeft || onRight)) {
+      final right = single ? narrowPage == 1 : tab == tPages && store.freePages[rk.substring(5)] != null;
+      desk.focusPage = right ? rk : lk;
+    }
     final android = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
     Widget modeBtn(String tip, IconData icon, bool on, VoidCallback? f) => Tooltip(

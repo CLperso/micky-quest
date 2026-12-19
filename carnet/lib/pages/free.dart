@@ -1,3 +1,4 @@
+import 'dart:math' show min;
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/material.dart';
@@ -263,6 +264,17 @@ class _FreeSheetsState extends State<FreeSheets> {
     // le stylet écrit toujours, il ne fait jamais défiler la page : seul le doigt (ou la souris) la fait défiler
     return ScrollConfiguration(
       behavior: ScrollConfiguration.of(context).copyWith(dragDevices: {PointerDeviceKind.touch, PointerDeviceKind.trackpad, PointerDeviceKind.mouse}),
+      child: NotificationListener<ScrollEndNotification>(
+      onNotification: (s) {
+        // la feuille active est celle qu'on regarde : les stickers s'y collent
+        final box = context.findRenderObject();
+        if (s.metrics.axis == Axis.vertical && box is RenderBox && box.hasSize) {
+          final h = box.size.width * pageH / pageW + 14;
+          final i = ((s.metrics.pixels + s.metrics.viewportDimension / 2) / h).floor().clamp(0, n - 1) + 1;
+          desk.focus(i == 1 ? 'free:$id' : 'free:$id:$i');
+        }
+        return false;
+      },
       child: ListView(
       controller: _sc,
       physics: canScroll ? null : const NeverScrollableScrollPhysics(),
@@ -281,6 +293,12 @@ class _FreeSheetsState extends State<FreeSheets> {
                   p.sheets = n + 1;
                   await store.setPaper('free:$id:${n + 1}', pattern: p.paper);
                   await store.touchFree(p);
+                  desk.focus('free:$id:${n + 1}');
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (!mounted || !_sc.hasClients) return;
+                    final h = (context.findRenderObject() as RenderBox).size.width * pageH / pageW + 14;
+                    _sc.animateTo(min(n * h, _sc.position.maxScrollExtent), duration: const Duration(milliseconds: 350), curve: Curves.easeOut);
+                  });
                 },
                 icon: Icon(Icons.keyboard_double_arrow_down_rounded, color: pal.acc),
                 label: Text('la page continue', style: body(13, pal.acc, w: FontWeight.w800)),
@@ -288,6 +306,7 @@ class _FreeSheetsState extends State<FreeSheets> {
             ),
           ),
       ],
+      ),
       ),
     );
   }

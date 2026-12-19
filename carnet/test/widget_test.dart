@@ -14,6 +14,7 @@ import 'package:carnet_micky/main.dart';
 import 'package:carnet_micky/model.dart';
 import 'package:carnet_micky/packs.dart';
 import 'package:carnet_micky/pages/cover.dart';
+import 'package:carnet_micky/pages/free.dart';
 import 'package:carnet_micky/pages/shelf.dart';
 import 'package:carnet_micky/store.dart';
 import 'package:flutter/foundation.dart';
@@ -362,5 +363,44 @@ void main() {
     expect(store.imageBytes(id), [0, 0, 0]);
     expect(await store.refreshStickers({'Bureau': {'01.webp': Uint8List.fromList([7, 8]), '02.webp': Uint8List.fromList([1])}}), 1);
     expect(store.imageBytes(id), [7, 8]);
+  });
+
+  testWidgets('les stickers vont sur la feuille active, et passent d’une page à l’autre', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1400, 1000));
+    final store = Store();
+    await tester.runAsync(() => store.load());
+    final desk = Desk();
+    final p = FreePage(title: 'Craft');
+    store.freePages[p.id] = p..sheets = 2;
+    final k1 = 'free:${p.id}', k2 = 'free:${p.id}:2';
+    await tester.pumpWidget(StoreScope(
+      store: store,
+      child: DeskScope(
+        desk: desk,
+        child: MaterialApp(home: Scaffold(body: Center(child: SizedBox(width: 600, height: 900, child: FreeSheets(id: p.id, first: PageSheet(pageKey: k1, flat: true, child: const SizedBox.expand())))))),
+      ),
+    ));
+    desk.setMode(Mode.deco);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.drag(find.byType(ListView), const Offset(0, -700));
+    await tester.pumpAndSettle();
+    expect(desk.focusPage, k2);
+    // un sticker posé sur la deuxième feuille, puis tiré sur la première
+    final d = Deco(page: k2, type: 'emoji', x: 300, y: 200, w: 80, h: 80, style: {'emoji': '🌸'});
+    await store.addDeco(d);
+    await tester.pumpAndSettle();
+    final g = await tester.startGesture(tester.getCenter(find.text('🌸')));
+    for (var i = 0; i < 12; i++) {
+      await g.moveBy(const Offset(0, -30));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await g.up();
+    await tester.pumpAndSettle();
+    expect(d.page, k1);
+    expect(desk.focusPage, k1);
+    expect(tester.takeException(), isNull);
+    await store.undo();
+    expect(store.pageDecos(k2).length, 1);
+    expect(store.pageDecos(k1), isEmpty);
   });
 }

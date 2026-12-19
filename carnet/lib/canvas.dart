@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:google_mlkit_digital_ink_recognition/google_mlkit_digital_ink_recognition.dart' as mk;
 
 import 'art.dart';
@@ -201,6 +202,47 @@ class PageSheet extends StatefulWidget {
 
 class _PageSheetState extends State<PageSheet> {
   Offset? _washiA, _washiB;
+  static final Set<_PageSheetState> _live = {};
+  final _boxKey = GlobalKey();
+
+  /// La page, en unités de page (pageW × pageH).
+  RenderBox? get box {
+    final b = _boxKey.currentContext?.findRenderObject();
+    return b is RenderBox && b.attached && b.hasSize ? b : null;
+  }
+
+  /// La partie de la page réellement à l'écran (une feuille qui défile peut être en partie cachée).
+  Rect? get seen {
+    final b = box;
+    if (b == null) return null;
+    var r = MatrixUtils.transformRect(b.getTransformTo(null), Offset.zero & b.size);
+    final v = RenderAbstractViewport.maybeOf(b);
+    if (v is RenderBox) {
+      final vb = v as RenderBox;
+      r = r.intersect(MatrixUtils.transformRect(vb.getTransformTo(null), Offset.zero & vb.size));
+    }
+    return r.width <= 0 || r.height <= 0 ? null : r;
+  }
+
+  /// La page affichée sous ce point de l'écran.
+  static _PageSheetState? at(Offset global) {
+    for (final s in _live) {
+      if (s.mounted && (s.seen?.contains(global) ?? false)) return s;
+    }
+    return null;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _live.add(this);
+  }
+
+  @override
+  void dispose() {
+    _live.remove(this);
+    super.dispose();
+  }
 
   Future<void> _endWashi(Store store, Desk desk) async {
     final a = _washiA, b = _washiB, w = desk.washi;
@@ -325,7 +367,7 @@ class _PageSheetState extends State<PageSheet> {
         aspectRatio: pageW / pageH,
         child: LayoutBuilder(builder: (context, box) {
           return FittedBox(
-            child: SizedBox(width: pageW, height: pageH, child: PageScale(scale: box.maxWidth / pageW, child: sheet)),
+            child: SizedBox(key: _boxKey, width: pageW, height: pageH, child: PageScale(scale: box.maxWidth / pageW, child: sheet)),
           );
         }),
       ),
@@ -1103,6 +1145,18 @@ class FramePainter extends CustomPainter {
   bool shouldRepaint(FramePainter o) => o.pattern != pattern || o.c != c || o.fill != fill;
 }
 
+/// Où poser un nouvel élément : à l'endroit prévu s'il est visible, sinon au milieu de ce qu'on voit de la page.
+Offset visibleSpot(String page, Offset wanted) {
+  for (final s in _PageSheetState._live) {
+    if (!s.mounted || s.widget.pageKey != page) continue;
+    final b = s.box, r = s.seen;
+    if (b == null || r == null) continue;
+    final v = Rect.fromPoints(b.globalToLocal(r.topLeft), b.globalToLocal(r.bottomRight));
+    return v.deflate(min(40.0, v.shortestSide / 3)).contains(wanted) ? wanted : v.center;
+  }
+  return wanted;
+}
+
 /// Un élément posé : déplacer, tourner, agrandir (aux doigts ou avec les poignées).
 class _DecoView extends StatefulWidget {
   final Deco deco;
@@ -1113,7 +1167,24 @@ class _DecoView extends StatefulWidget {
 }
 
 class _DecoViewState extends State<_DecoView> {
-  Offset? _last;
+  Offset _grab = Offset.zero; // du doigt au centre de l'élément, en unités de page
+  _PageSheetState? _over; // page survolée, quand ce n'est pas la sienne
+  OverlayEntry? _ghost; // l'élément suivi du doigt par-dessus l'autre page
+  Offset _ghostAt = Offset.zero;
+
+  void _dropGhost() {
+    _ghost?.remove();
+    _ghost?.dispose();
+    _ghost = null;
+    _over = null;
+  }
+
+  @override
+  void dispose() {
+    _dropGhost();
+    super.dispose();
+  }
+
   double _w0 = 0, _h0 = 0, _r0 = 0;
   bool _snap = false;
 
@@ -1179,7 +1250,8 @@ class _DecoViewState extends State<_DecoView> {
                 if (desk.washi != null) desk.arm(null);
                 desk.focus(d.page);
                 if (desk.selected != d.id) desk.select(d.id);
-                _last = e.focalPoint;
+                final b = context.findAncestorStateOfType<_PageSheetState>()?.box;
+                _grab = b == null ? Offset.zero : Offset(d.x, d.y) - b.globalToLocal(e.focalPoint);
                 _w0 = d.w;
                 _h0 = d.h;
                 _r0 = d.rot;
@@ -1187,11 +1259,35 @@ class _DecoViewState extends State<_DecoView> {
               },
               onScaleUpdate: (e) {
                 begin();
-                final last = _last ?? e.focalPoint;
-                final delta = (e.focalPoint - last) / scale;
-                _last = e.focalPoint;
-                d.x = (d.x + delta.dx).clamp(8.0, pageW - 8);
-                d.y = (d.y + delta.dy).clamp(8.0, pageH - 8);
+                final mine = context.findAncestorStateOfType<_PageSheetState>();
+                final b = mine?.box;
+                if (b == null) return;
+                final to = b.globalToLocal(e.focalPoint) + _grab;
+                d.x = to.dx.clamp(8.0, pageW - 8);
+                d.y = to.dy.clamp(8.0, pageH - 8);
+                // le doigt est passé sur une autre page : l'élément le suit, et s'y collera
+                final under = _PageSheetState.at(e.focalPoint);
+                _over = under == null || under.widget.pageKey == d.page ? null : under;
+                if (_over != null) {
+                  final overlay = Overlay.of(context);
+                  _ghostAt = (overlay.context.findRenderObject() as RenderBox).globalToLocal(b.localToGlobal(to));
+                  if (_ghost == null) {
+                    _ghost = OverlayEntry(
+                      builder: (_) => Positioned(
+                        left: _ghostAt.dx - d.w / 2,
+                        top: _ghostAt.dy - d.h / 2,
+                        width: d.w,
+                        height: d.h,
+                        child: IgnorePointer(child: Transform.scale(scale: scale, child: Transform.rotate(angle: d.rot, child: Material(type: MaterialType.transparency, child: renderDeco(d, store))))),
+                      ),
+                    );
+                    overlay.insert(_ghost!);
+                  } else {
+                    _ghost!.markNeedsBuild();
+                  }
+                } else if (_ghost != null) {
+                  _dropGhost();
+                }
                 if (e.pointerCount >= 2) {
                   d.w = max(20, _w0 * e.scale);
                   d.h = d.type == 'washi' ? _h0 : max(20, _h0 * e.scale);
@@ -1201,9 +1297,21 @@ class _DecoViewState extends State<_DecoView> {
               },
               onScaleEnd: (_) {
                 _snap = false;
+                final over = _over, mine = context.findAncestorStateOfType<_PageSheetState>()?.box;
+                final b = over?.box;
+                if (over != null && b != null && mine != null) {
+                  final g = (Overlay.of(context).context.findRenderObject() as RenderBox).localToGlobal(_ghostAt);
+                  final p = b.globalToLocal(g);
+                  d.z = store.topZ(over.widget.pageKey);
+                  d.page = over.widget.pageKey;
+                  d.x = p.dx.clamp(8.0, pageW - 8);
+                  d.y = p.dy.clamp(8.0, pageH - 8);
+                  desk.focus(d.page);
+                }
+                _dropGhost();
                 store.touchDeco(d);
               },
-              child: renderDeco(d, store),
+              child: Opacity(opacity: _over == null ? 1 : 0, child: renderDeco(d, store)),
             ),
           ),
           if (widget.selected) ...[

@@ -101,6 +101,9 @@ class _AtelierState extends State<Atelier> {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Touche d’abord la page à décorer')));
       return;
     }
+    final at = visibleSpot(d.page, Offset(d.x, d.y));
+    d.x = at.dx;
+    d.y = at.dy;
     await store.addDeco(d);
     desk.select(d.id);
   }
