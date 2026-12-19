@@ -349,9 +349,18 @@ void main() {
       ..addFile(ArchiveFile('__MACOSX/._01.webp', 1, [0]))
       ..addFile(ArchiveFile('lisez-moi.txt', 1, [0]))
       ..addFile(ArchiveFile('seul.png', 1, [9]));
-    final l = Packs.unpack('Mon paquet.zip', Uint8List.fromList(ZipEncoder().encode(a)!));
+    final l = Packs.unpack('Mon paquet.zip', Uint8List.fromList(ZipEncoder().encode(a)));
     expect(l.map((e) => (e.$1, e.$2)).toList(), [('Études', '01.webp'), ('piege', '02.png'), ('Mon paquet', 'seul.png')]);
     expect(l.first.$3, [1, 2, 3]);
     expect(Packs.unpack('x.pdf', Uint8List.fromList([1, 2, 3, 4])), isEmpty);
+  });
+
+  test('un sticker collé devient net quand son paquet est réimporté', () async {
+    final store = Store();
+    await store.load();
+    final id = await store.addImage('AAAA', as: 'stk-Bureau-01.webp-3');
+    expect(store.imageBytes(id), [0, 0, 0]);
+    expect(await store.refreshStickers({'Bureau': {'01.webp': Uint8List.fromList([7, 8]), '02.webp': Uint8List.fromList([1])}}), 1);
+    expect(store.imageBytes(id), [7, 8]);
   });
 }

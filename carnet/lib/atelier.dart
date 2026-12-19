@@ -42,6 +42,7 @@ class _AtelierState extends State<Atelier> {
 
   Future<void> _import() async {
     final say = ScaffoldMessenger.of(context);
+    final store = StoreScope.read(context);
     final files = await openFiles();
     if (files.isEmpty || !mounted) return;
     setState(() => _importing = true);
@@ -49,7 +50,8 @@ class _AtelierState extends State<Atelier> {
     var n = 0;
     try {
       for (final f in files) {
-        final (p, k) = await Packs.import(f.name, await f.readAsBytes());
+        final (p, k, added) = await Packs.import(f.name, await f.readAsBytes());
+        if (p != Packs.loose) await store.refreshStickers(added);
         pack ??= p;
         n += k;
       }

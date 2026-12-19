@@ -779,6 +779,27 @@ class Store extends ChangeNotifier {
     return id;
   }
 
+  /// Un paquet réimporté en plus net : les stickers déjà collés prennent la nouvelle image, sans bouger.
+  Future<int> refreshStickers(Map<String, Map<String, Uint8List>> packs) async {
+    var n = 0;
+    for (final p in packs.entries) {
+      for (final s in p.value.entries) {
+        for (final id in images.keys.where((k) => k.startsWith('stk-${p.key}-${s.key}-')).toList()) {
+          final b64 = base64Encode(s.value);
+          if (images[id] == b64) continue;
+          images[id] = b64;
+          imageMod[id] = nowMs();
+          n++;
+        }
+      }
+    }
+    if (n > 0) {
+      await saveImages();
+      notifyListeners();
+    }
+    return n;
+  }
+
   // ---------- petits dessins d'office ----------
   // ---------- calques ----------
   Guide? guide(String page) {

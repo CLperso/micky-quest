@@ -787,7 +787,7 @@ Widget renderDeco(Deco d, Store store) {
         img = Image.asset('assets/micky/${s['asset'] ?? 'm01'}.jpg', fit: BoxFit.cover, width: d.w, height: d.h);
       } else {
         final b = store.imageBytes(s['img'] as String?);
-        img = b == null ? Container(color: const Color(0x22000000)) : Image.memory(b, fit: BoxFit.cover, width: d.w, height: d.h, gaplessPlayback: true);
+        img = b == null ? Container(color: const Color(0x22000000)) : Image.memory(b, fit: (s['img'] as String).startsWith('stk-') ? BoxFit.contain : BoxFit.cover, filterQuality: FilterQuality.medium, width: d.w, height: d.h, gaplessPlayback: true);
       }
       if (shape == 'page') return img; // un modèle en image : ni bord ni ombre
       final border = Color(col('border', 0xFFFFFFFF));

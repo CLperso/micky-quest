@@ -53,12 +53,12 @@ class Packs {
 
   /// Une grande image est réduite : collée, elle doit rester légère dans le carnet.
   static Future<Uint8List> _light(Uint8List b) async {
-    if (b.length < 120000) return b;
+    if (b.length < 200000) return b;
     final buf = await ui.ImmutableBuffer.fromUint8List(b);
     final d = await ui.ImageDescriptor.encoded(buf);
     final wide = d.width >= d.height;
-    final big = (wide ? d.width : d.height) > 480;
-    final codec = await d.instantiateCodec(targetWidth: big && wide ? 480 : null, targetHeight: big && !wide ? 480 : null);
+    final big = (wide ? d.width : d.height) > 640;
+    final codec = await d.instantiateCodec(targetWidth: big && wide ? 640 : null, targetHeight: big && !wide ? 640 : null);
     final im = (await codec.getNextFrame()).image;
     final data = await im.toByteData(format: ui.ImageByteFormat.png);
     im.dispose();
@@ -67,15 +67,17 @@ class Packs {
   }
 
   /// Importe un fichier ; renvoie la première famille touchée et le nombre de stickers ajoutés.
-  static Future<(String?, int)> import(String fileName, Uint8List bytes) async {
+  static Future<(String?, int, Map<String, Map<String, Uint8List>>)> import(String fileName, Uint8List bytes) async {
     String? first;
     var n = 0;
     final more = <String, Map<String, Uint8List>>{};
+    final added = <String, Map<String, Uint8List>>{}; // ce que ce fichier apporte
     for (final (pack, name, raw) in unpack(fileName, bytes)) {
       try {
         final b = await _light(raw);
         await disk.writeSticker(pack, name, b);
         (more[pack] ??= {...?all[pack]})[name] = b;
+        (added[pack] ??= {})[name] = b;
         first ??= pack;
         n++;
       } catch (e) {
@@ -86,7 +88,7 @@ class Packs {
       all[k] = more[k]!;
     }
     _sort({});
-    return (first, n);
+    return (first, n, added);
   }
 
   static Future<void> remove(String pack, String name) async {
