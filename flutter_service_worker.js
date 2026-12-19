@@ -79,8 +79,8 @@ const RESOURCES = {"index.html": "069e1398874b5da09ace9139c5f93a52",
 "canvaskit/skwasm.wasm": "39dd80367a4e71582d234948adc521c0",
 "canvaskit/canvaskit.wasm": "7a3f4ae7d65fc1de6a6e7ddd3224bc93",
 "favicon.png": "5dcef449791fa27946b3d35ad8803796",
-"flutter_bootstrap.js": "317b83d0b9405d0b6e849e834a2e39bd",
-"main.dart.js": "adc649f47406edac423e5c0dce35c519"};
+"flutter_bootstrap.js": "fea13920e0a7814f31a8ede3e24145ff",
+"main.dart.js": "20d29bb7f41a418022a6e39f3950464f"};
 // The application shell files that are downloaded before a service worker can
 // start.
 const CORE = ["main.dart.js",
