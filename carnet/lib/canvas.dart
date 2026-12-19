@@ -160,6 +160,28 @@ class PageScale extends InheritedWidget {
   bool updateShouldNotify(PageScale old) => old.scale != scale;
 }
 
+/// Un sticker importé, décodé à la taille où il s'affiche (zoom compris) :
+/// net en grand, sans traits hachés en petit.
+class StickerPic extends StatelessWidget {
+  final Uint8List bytes;
+  final double w, h;
+  const StickerPic(this.bytes, {super.key, required this.w, required this.h});
+
+  @override
+  Widget build(BuildContext context) {
+    final k = MediaQuery.devicePixelRatioOf(context) * PageScale.of(context) * ZoomScale.of(context);
+    final side = ((max(w, h) * k / 32).ceil() * 32).clamp(32, 1024);
+    return Image(
+      image: ResizeImage(MemoryImage(bytes), width: side, height: side, policy: ResizeImagePolicy.fit),
+      fit: BoxFit.contain,
+      filterQuality: FilterQuality.medium,
+      width: w,
+      height: h,
+      gaplessPlayback: true,
+    );
+  }
+}
+
 /// Une page du carnet : papier, contenu, décoration libre, encre.
 class PageSheet extends StatefulWidget {
   final String pageKey;
@@ -787,7 +809,9 @@ Widget renderDeco(Deco d, Store store) {
         img = Image.asset('assets/micky/${s['asset'] ?? 'm01'}.jpg', fit: BoxFit.cover, width: d.w, height: d.h);
       } else {
         final b = store.imageBytes(s['img'] as String?);
-        img = b == null ? Container(color: const Color(0x22000000)) : Image.memory(b, fit: (s['img'] as String).startsWith('stk-') ? BoxFit.contain : BoxFit.cover, filterQuality: FilterQuality.medium, width: d.w, height: d.h, gaplessPlayback: true);
+        img = b == null ? Container(color: const Color(0x22000000)) : (s['img'] as String).startsWith('stk-')
+                ? StickerPic(b, w: d.w, h: d.h)
+                : Image.memory(b, fit: BoxFit.cover, filterQuality: FilterQuality.medium, width: d.w, height: d.h, gaplessPlayback: true);
       }
       if (shape == 'page') return img; // un modèle en image : ni bord ni ombre
       final border = Color(col('border', 0xFFFFFFFF));
