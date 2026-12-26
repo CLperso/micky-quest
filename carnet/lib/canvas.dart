@@ -352,7 +352,8 @@ class _PageSheetState extends State<PageSheet> {
     final pal = Pal.byId(store.theme);
     final paper = store.paper(widget.pageKey);
     final decos = store.pageDecos(widget.pageKey);
-    final focused = desk.focusPage == widget.pageKey && desk.mode == Mode.deco;
+    // la page choisie se voit quand on décore, ou quand un tiroir est ouvert : c'est là que les choses se posent
+    final focused = desk.focusPage == widget.pageKey && (desk.mode == Mode.deco || desk.panel.isNotEmpty);
     final paperColor = widget.paperOverride ?? (paper.color == 0 ? pal.paper : Color(paper.color));
     final darkPaper = paperColor.computeLuminance() < 0.3;
 
@@ -380,6 +381,7 @@ class _PageSheetState extends State<PageSheet> {
         child: IgnorePointer(
           ignoring: desk.mode != Mode.use,
           child: Listener(
+            behavior: HitTestBehavior.translucent, // même une page vide se choisit d'un toucher
             onPointerDown: (_) => desk.focus(widget.pageKey),
             child: PageKeyScope(page: widget.pageKey, child: widget.bare ? widget.child : Padding(padding: const EdgeInsets.fromLTRB(34, 30, 34, 26), child: widget.child)),
           ),
