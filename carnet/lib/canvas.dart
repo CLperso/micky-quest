@@ -15,6 +15,7 @@ import 'model.dart';
 import 'stickers.dart';
 import 'store.dart';
 import 'theme.dart';
+import 'tissus.dart';
 
 const pageW = 600.0;
 const pageH = 860.0;
@@ -94,10 +95,16 @@ class Desk extends ChangeNotifier {
 
   static bool drawer(String p) => p == 'photos' || p == 'tissus';
 
+  bool over = false; // le prochain tissu se pose par-dessus, sans enlever ce qui est là
+  List<Offset> spots = []; // la forme choisie : un point dedans (deux avec le miroir)
+  double force = 50; // du flou et de l'estompe
+
   /// Prendre un tissu : le stylet le verse dans les formes. Sans tissu, il les vide.
   void pour(Fabric? f) {
     fabric = f?.id ?? 'none';
     look = f?.copy();
+    over = f != null && Cloth.of(f.look).sheer; // tulle, dentelle, voile : une couche de plus
+    poured = [];
     tool = 'pot';
     mode = Mode.pen;
     selected = '';
@@ -106,19 +113,91 @@ class Desk extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Régler le tissu choisi. Ce qu'on vient de remplir avec lui change en même temps.
+  void setOver(bool v) {
+    over = v;
+    notifyListeners();
+  }
+
+  void setForce(double v) {
+    force = v;
+    notifyListeners();
+  }
+
+  /// Régler le tissu choisi. La couche qu'on vient de poser (ou de choisir) change en même temps.
   void retouch(Store store, void Function(Fabric) f, {bool done = true}) {
     final l = look;
     if (l == null) return;
-    final was = l.look, k = l.scale;
     f(l);
-    final hit = [for (final x in poured) if (x.tex == was && x.scale == k) x];
+    final here = store.inks[pouredOn]?.fills ?? const <Fill>[];
+    final hit = [for (final x in poured) if (here.any((h) => identical(h, x))) x];
     for (final x in hit) {
       x.tex = l.look;
       x.scale = l.scale;
       x.color = l.color;
     }
     if (hit.isNotEmpty) done ? store.touchInk(pouredOn) : store.refresh();
+    notifyListeners();
+  }
+
+  /// Les couches de tissu de la forme choisie, de la plus basse à la plus haute.
+  List<Fill> layers(Store store) => spots.isEmpty ? const [] : [for (final x in store.inks[pouredOn]?.fills ?? const <Fill>[]) if (x.contains(spots.first)) x];
+
+  /// La même couche, dans la forme jumelle du miroir.
+  List<Fill> _pair(Store store, Fill f) {
+    if (spots.length < 2 || f.contains(spots[1])) return [f];
+    final o = store.inks[pouredOn]?.fills.where((x) => x.contains(spots[1]) && !x.contains(spots[0]) && x.tex == f.tex && x.color == f.color && x.scale == f.scale).lastOrNull;
+    return [f, if (o != null) o];
+  }
+
+  /// Choisir une couche déjà posée, pour la régler.
+  void take(Store store, Fill f) {
+    look = Fabric(id: 'zone', tex: f.tex.isEmpty ? Cloth(base: 'uni', color: f.color).id : f.tex, color: f.color, scale: f.scale);
+    fabric = 'zone';
+    poured = _pair(store, f);
+    notifyListeners();
+  }
+
+  /// Toucher une forme déjà remplie : on reprend son tissu.
+  bool pick(Store store, String page, Offset at) {
+    final axis = mirror ? store.mirrorAxis(page) : null;
+    pouredOn = page;
+    spots = [at, if (axis != null) Offset(2 * axis - at.dx, at.dy)];
+    final l = layers(store);
+    if (l.isEmpty) {
+      poured = [];
+      notifyListeners();
+      return false;
+    }
+    panel = 'tissus';
+    take(store, l.last);
+    return true;
+  }
+
+  Future<void> dropLayer(Store store, Fill f) async {
+    final l = _pair(store, f);
+    store.snapshot(pouredOn);
+    store.ink(pouredOn).fills.removeWhere((x) => l.any((y) => identical(x, y)));
+    poured = [];
+    final rest = layers(store);
+    if (rest.isNotEmpty) take(store, rest.last);
+    await store.touchInk(pouredOn);
+    notifyListeners();
+  }
+
+  /// Monter (1) ou descendre (-1) une couche.
+  Future<void> moveLayer(Store store, Fill f, int dir) async {
+    final fills = store.ink(pouredOn).fills;
+    store.snapshot(pouredOn);
+    for (final x in _pair(store, f)) {
+      final at = spots.firstWhere(x.contains, orElse: () => spots.first);
+      final here = [for (final y in fills) if (y.contains(at)) y];
+      final o = here.indexWhere((y) => identical(x, y)) + dir;
+      if (o < 0 || o >= here.length) continue;
+      final a = fills.indexWhere((y) => identical(x, y)), b = fills.indexWhere((y) => identical(here[o], y));
+      fills[a] = here[o];
+      fills[b] = x;
+    }
+    await store.touchInk(pouredOn);
     notifyListeners();
   }
 
@@ -173,7 +252,8 @@ class Desk extends ChangeNotifier {
     penColor = c;
     fabric = '';
     look = null;
-    if (tool == 'gomme' || tool == 'lasso') tool = 'bille';
+    poured = [];
+    if (const {'gomme', 'lasso', 'pick', 'flou', 'estompe'}.contains(tool)) tool = 'bille';
     notifyListeners();
   }
 
@@ -603,7 +683,7 @@ Future<List<String>?> recognizeInk(Store store, Desk desk, String page) async {
   final ink = store.inks[page];
   if (ink == null) return [];
   final from = (desk.inkFrom[page] ?? 0).clamp(0, ink.strokes.length);
-  final todo = ink.strokes.sublist(from).where((s) => !s.hl).toList();
+  final todo = ink.strokes.sublist(from).where((s) => !s.hl && !s.soft).toList();
   if (todo.isEmpty) return [];
   try {
     const lang = 'fr';

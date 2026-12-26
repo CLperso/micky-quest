@@ -41,7 +41,10 @@ const nibs = [
   Nib('surligneur', 'Surligneur', width: 18, alpha: 0.38, multiply: true),
 ];
 
-Nib nibOf(String id) => nibs.firstWhere((n) => n.id == id, orElse: () => nibs.first);
+/// Ces pinceaux ne posent pas d'encre : ils adoucissent ce qui est déjà là.
+const softNibs = [Nib('flou', 'Flou', width: 34), Nib('estompe', 'Estompe', width: 30)];
+
+Nib nibOf(String id) => nibs.followedBy(softNibs).firstWhere((n) => n.id == id, orElse: () => nibs.first);
 
 // ---------------------------------------------------------------- tissus
 /// Les photos de tissu, décodées une fois pour servir de motif aux remplissages.
@@ -93,7 +96,9 @@ void paintFill(Canvas canvas, Fill f) {
   final c = Cloth.of(f.tex);
   final plain = Paint()..color = Color(f.color).withValues(alpha: 1);
   // une photo se répète en miroir, pour qu'on ne voie pas les raccords
-  final base = c.photo ? Tex._shader(c.base, Tex.tile * f.scale, TileMode.mirror) : Tex._shader('t:${c.base}', Tex.weave * f.scale, TileMode.repeated);
+  final base = c.base == 'uni'
+      ? null
+      : c.photo ? Tex._shader(c.base, Tex.tile * f.scale, TileMode.mirror) : Tex._shader('t:${c.base}', Tex.weave * f.scale, TileMode.repeated);
   if (c.plainPhoto) {
     canvas.drawPath(path, base ?? plain);
     return;
@@ -110,12 +115,33 @@ void paintFill(Canvas canvas, Fill f) {
   } else {
     canvas.drawRect(r, Paint()..color = Color(c.color));
   }
-  final pat = c.pat.isEmpty ? null : Tex._shader('m:${c.pat}', Tex.weave * f.scale * c.patScale, TileMode.repeated);
-  if (pat != null) canvas.drawRect(r, pat..colorFilter = ColorFilter.mode(Color(c.patColor), BlendMode.srcIn));
+  // le motif a jusqu'à trois encres, une par canal de son image : feuillage, puis fleurs, puis cœurs
+  void pattern(double alpha) {
+    if (c.pat.isEmpty) return;
+    final n = patternInks[c.pat]?.length ?? 1;
+    for (final (ch, col) in [(1, c.leaf), (0, c.patColor), (2, c.heart)]) {
+      if (ch >= n) continue;
+      final p = Tex._shader('m:${c.pat}', Tex.weave * f.scale * c.patScale, TileMode.repeated);
+      if (p == null) return;
+      final k = Color(col);
+      canvas.drawRect(
+          r,
+          p
+            ..colorFilter = ColorFilter.matrix([
+              0, 0, 0, 0, k.r * 255, //
+              0, 0, 0, 0, k.g * 255,
+              0, 0, 0, 0, k.b * 255,
+              for (var i = 0; i < 3; i++) i == ch ? alpha : 0.0, 0, 0,
+            ]));
+    }
+  }
+
+  pattern(1);
   if (!c.photo && base != null) {
     // la matière éclaire ou assombrit la couleur ; les trous du tulle restent des trous
     canvas.drawRect(r, base..blendMode = BlendMode.hardLight);
     if (c.holed) canvas.drawRect(r, base..blendMode = BlendMode.dstIn);
+    if (c.stitched) pattern(.88);
   }
   canvas.saveLayer(r, Paint()..blendMode = BlendMode.dstIn);
   canvas.drawPath(path, Paint()..color = const Color(0xFF000000));
@@ -124,7 +150,7 @@ void paintFill(Canvas canvas, Fill f) {
 }
 
 /// Le reflet d'un trait de part et d'autre d'un axe vertical.
-Stroke mirrored(Stroke s, double axis) => Stroke(color: s.color, width: s.width, tool: s.tool, angle: s.angle == 45 && !nibOf(s.tool).beveled ? 45 : 180 - s.angle, pts: [
+Stroke mirrored(Stroke s, double axis) => Stroke(color: s.color, width: s.width, tool: s.tool, angle: s.soft ? s.angle : s.angle == 45 && !nibOf(s.tool).beveled ? 45 : 180 - s.angle, pts: [
       for (var i = 0; i < s.pts.length; i++) i % 3 == 0 ? 2 * axis - s.pts[i] : s.pts[i],
     ]);
 
@@ -159,7 +185,8 @@ class InkCache {
   }
 
   /// Met l'image à jour si besoin. Ensuite, il ne reste à dessiner que les traits à partir de [count].
-  void update(List<Stroke> strokes, List<Fill> fills, Size size, double ratio, bool dark) {
+  /// [all] : tout mettre dans l'image, pour pouvoir l'adoucir.
+  void update(List<Stroke> strokes, List<Fill> fills, Size size, double ratio, bool dark, {bool all = false}) {
     final f = Object.hash(Tex.rev.value, Object.hashAll(fills.map((x) => Object.hash(identityHashCode(x), x.color, x.tex, x.scale))));
     var ok = ratio == _ratio && dark == _dark && f == _fills && strokes.length >= count;
     for (var i = 0; ok && i < count; i++) {
@@ -169,29 +196,53 @@ class InkCache {
     _ratio = ratio;
     _dark = dark;
     _fills = f;
-    if (strokes.length - count < pack) return;
-    final rec = ui.PictureRecorder();
-    final c = Canvas(rec);
-    final old = image;
-    if (old != null) c.drawImage(old, Offset.zero, Paint()..blendMode = BlendMode.src);
-    c.scale(ratio);
-    if (old == null) {
-      for (final x in fills) {
-        paintFill(c, x);
-      }
-      for (final s in strokes) {
-        if (s.hl) paintStroke(c, s, dark: dark);
-      }
+    // un flou agit sur tout ce qui est avant lui : jusque-là, tout passe dans l'image
+    final upto = all || strokes.length - count >= pack ? strokes.length : strokes.lastIndexWhere((s) => s.soft) + 1;
+    if (image == null ? upto == 0 && !all : upto <= count) return;
+    var im = image;
+    final w = (size.width * ratio).ceil(), h = (size.height * ratio).ceil();
+    void bake(void Function(Canvas c) draw) {
+      final rec = ui.PictureRecorder();
+      final c = Canvas(rec);
+      if (im != null) c.drawImage(im!, Offset.zero, Paint()..blendMode = BlendMode.src);
+      c.scale(ratio);
+      draw(c);
+      final pic = rec.endRecording();
+      final n = pic.toImageSync(w, h);
+      pic.dispose();
+      im?.dispose();
+      im = n;
     }
-    for (final s in strokes.skip(count)) {
-      if (old != null || !s.hl) paintStroke(c, s, dark: dark);
+
+    void lay(int a, int b) {
+      final first = im == null;
+      bake((c) {
+        if (first) {
+          for (final x in fills) {
+            paintFill(c, x);
+          }
+          for (final s in strokes.sublist(a, b)) {
+            if (s.hl) paintStroke(c, s, dark: dark);
+          }
+        }
+        for (final s in strokes.sublist(a, b)) {
+          if (!first || !s.hl) paintStroke(c, s, dark: dark);
+        }
+      });
     }
-    final pic = rec.endRecording();
-    image = pic.toImageSync((size.width * ratio).ceil(), (size.height * ratio).ceil());
-    pic.dispose();
-    old?.dispose();
-    _sig = [for (final s in strokes) _sigOf(s)];
-    count = strokes.length;
+
+    var a = count;
+    for (var i = count; i < upto; i++) {
+      if (!strokes[i].soft) continue;
+      if (i > a || im == null) lay(a, i);
+      final src = im!;
+      bake((c) => softenUnder(c, src, strokes[i], ratio));
+      a = i + 1;
+    }
+    if (a < upto || im == null) lay(a, upto);
+    image = im;
+    _sig = [for (final s in strokes.take(upto)) _sigOf(s)];
+    count = upto;
   }
 }
 
@@ -303,7 +354,92 @@ Path _brush(Stroke s, Nib nib) {
   return path..close();
 }
 
+/// Adoucit, sous le trait [s], l'image [src] déjà dessinée sur [c] : flou sur place, ou estompe dans le sens du geste.
+void softenUnder(Canvas c, ui.Image src, Stroke s, double ratio) {
+  if (s.pts.length < 3) return;
+  final w = s.width, force = (s.angle / 100).clamp(.05, 1.0);
+  final from = Rect.fromLTWH(0, 0, src.width.toDouble(), src.height.toDouble());
+  final to = Rect.fromLTWH(0, 0, src.width / ratio, src.height / ratio);
+
+  /// Remplace, le long de [line], l'image par ce que dessine [inner], avec des bords fondus.
+  void patch(Path line, void Function(Rect area) inner) {
+    final area = line.getBounds().inflate(w * .9).intersect(to);
+    if (area.width <= 0 || area.height <= 0) return;
+    Paint mask() => Paint()
+      ..color = const Color(0xFF000000)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = w * .72
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..maskFilter = MaskFilter.blur(BlurStyle.normal, w * .13);
+    c.save();
+    c.clipRect(area);
+    c.drawPath(line, mask()..blendMode = BlendMode.dstOut);
+    c.saveLayer(area, Paint()..blendMode = BlendMode.plus);
+    inner(area);
+    c.saveLayer(area, Paint()..blendMode = BlendMode.dstIn);
+    c.drawPath(line, mask());
+    c.restore();
+    c.restore();
+    c.restore();
+  }
+
+  Path through(List<Offset> l) {
+    final p = Path()..moveTo(l.first.dx, l.first.dy);
+    for (final o in l.skip(1)) {
+      p.lineTo(o.dx, o.dy);
+    }
+    if (l.length == 1) p.lineTo(l.first.dx + .1, l.first.dy); // un simple toucher
+    return p;
+  }
+
+  final pts = centerLine(s);
+  if (s.tool == 'flou') {
+    final sigma = w * (.03 + .2 * force);
+    patch(through(pts), (area) {
+      c.saveLayer(area.inflate(sigma * 3), Paint()..imageFilter = ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma, tileMode: TileMode.decal));
+      c.drawImageRect(src, from, to, Paint()..filterQuality = FilterQuality.low);
+      c.restore();
+    });
+    return;
+  }
+  // estompe : par petits morceaux, l'encre est tirée dans le sens du geste
+  final reach = w * (.45 + 1.9 * force);
+  const n = 9;
+  final sigma = reach / n * .75;
+  void smear(List<Offset> l, Offset dir) => patch(through(l), (area) {
+        c.saveLayer(area.inflate(sigma * 3), Paint()..imageFilter = ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma, tileMode: TileMode.decal));
+        for (var k = 0; k < n; k++) {
+          c.drawImageRect(
+              src,
+              from,
+              to.shift(dir * (reach * k / (n - 1))),
+              Paint()
+                ..color = Color.fromRGBO(0, 0, 0, (n - k) * 2 / (n * (n + 1))) // la traînée s'efface peu à peu
+                ..blendMode = BlendMode.plus);
+        }
+        c.restore();
+      });
+  final step = max(w * .55, 6.0);
+  var part = <Offset>[pts.first];
+  var len = 0.0;
+  Offset? last;
+  for (var i = 1; i < pts.length; i++) {
+    len += (pts[i] - part.last).distance;
+    part.add(pts[i]);
+    if (len < step && i < pts.length - 1) continue;
+    final d = part.last - part.first;
+    final dir = d.distance < 1 ? last ?? Offset.zero : d / d.distance;
+    smear(part, dir);
+    last = dir;
+    part = [pts[i]];
+    len = 0;
+  }
+  if (last == null) smear(part, Offset.zero);
+}
+
 void paintStroke(Canvas canvas, Stroke s, {bool dark = false}) {
+  if (s.soft) return; // voir softenUnder
   final nib = nibOf(s.tool);
   final c = Color(s.color);
   final paint = Paint()
@@ -403,7 +539,7 @@ Future<Fill?> computeFill(List<Stroke> strokes, Size size, Offset at, int color,
   final rec = ui.PictureRecorder();
   final c = Canvas(rec);
   for (final s in strokes) {
-    if (!s.hl) drawStrokeShape(c, s, Paint()..color = const Color(0xFF000000));
+    if (!s.hl && !s.soft) drawStrokeShape(c, s, Paint()..color = const Color(0xFF000000));
   }
   final img = await rec.endRecording().toImage(w, h);
   final bd = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
@@ -473,20 +609,21 @@ Future<bool> pourAt(Store store, Desk desk, String page, Offset pos) async {
     await store.touchInk(page);
     return true;
   }
-  final sheer = f != null && Cloth.of(f.look).sheer;
+  final top = ink.fills.where((x) => x.contains(pos)).lastOrNull;
+  if (f != null && top != null && top.tex == f.look && top.scale == f.scale) return desk.pick(store, page, pos); // déjà ce tissu : on le reprend
   final out = <Fill>[];
   for (final at in spots) {
     if (out.any((x) => x.contains(at))) continue; // les deux côtés forment une seule zone
     final n = await computeFill(ink.strokes, size, at, f?.color ?? desk.penColor, tex: f?.look ?? '', scale: f?.scale ?? 1);
     if (n == null) continue;
     if (out.isEmpty) store.snapshot(page);
-    // un nouveau tissu remplace l'ancien ; un tissu transparent se pose par-dessus un tissu opaque
-    ink.fills.removeWhere((x) => x.contains(at) && !(sheer && !Cloth.of(x.tex).sheer));
+    if (!desk.over || f == null) ink.fills.removeWhere((x) => x.contains(at)); // sinon : une couche de plus
     ink.fills.add(n);
     out.add(n);
   }
   if (out.isEmpty) return false;
   desk.pouredOn = page;
+  desk.spots = spots;
   desk.poured = out;
   await store.touchInk(page);
   return true;
@@ -507,9 +644,12 @@ class InkPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    cache?.update(strokes, fills, size, ratio, dark);
-    final img = cache?.image;
-    final rest = img == null ? strokes : strokes.sublist(cache!.count);
+    final soft = cur?.soft ?? false;
+    final own = cache == null && (soft || strokes.any((s) => s.soft)) ? InkCache() : null;
+    final k = cache ?? own;
+    k?.update(strokes, fills, size, ratio, dark, all: soft);
+    final img = k?.image;
+    final rest = img == null ? strokes : strokes.sublist(k!.count);
     canvas.saveLayer(Offset.zero & size, Paint());
     if (img != null) {
       canvas.drawImageRect(img, Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()), Rect.fromLTWH(0, 0, img.width / ratio, img.height / ratio), Paint()..filterQuality = FilterQuality.medium);
@@ -529,8 +669,10 @@ class InkPainter extends CustomPainter {
     }
     for (final c in [cur, twin]) {
       if (c != null && !c.hl) paintStroke(canvas, c, dark: dark);
+      if (c != null && c.soft && img != null) softenUnder(canvas, img, c, ratio);
     }
     canvas.restore();
+    own?.clear();
     final dash = Paint()
       ..color = accent
       ..style = PaintingStyle.stroke
@@ -651,7 +793,7 @@ class _LivePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final s = stroke();
-    if (s == null || nibOf(s.tool).multiply) return;
+    if (s == null || s.soft || nibOf(s.tool).multiply) return;
     canvas.clipRect(Offset.zero & size);
     final a = ahead();
     final now = a == null ? s : Stroke(color: s.color, width: s.width, tool: s.tool, angle: s.angle, pts: [...s.pts, a.dx, a.dy, .5]);
@@ -867,6 +1009,11 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
       _guideY0 = g.y;
       return;
     }
+    if (desk.tool == 'pick') {
+      _pointer = null;
+      desk.pick(store, widget.pageKey, pos);
+      return;
+    }
     if (desk.tool == 'pot') {
       _pointer = null;
       pourAt(store, desk, widget.pageKey, pos);
@@ -881,7 +1028,7 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
     }
     final nib = nibOf(desk.tool);
     final c = desk.penColor;
-    _cur = Stroke(color: c, width: desk.widthOf(nib.id), tool: nib.id, angle: desk.nibAngle);
+    _cur = Stroke(color: c, width: desk.widthOf(nib.id), tool: nib.id, angle: softNibs.contains(nib) ? desk.force : desk.nibAngle);
     _tail.clear();
     _add(e);
   }
@@ -902,7 +1049,7 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
       _tail.add((e.timeStamp, e.localPosition));
       if (_tail.length > 24) _tail.removeAt(0);
     }
-    if (nibOf(_cur!.tool).multiply) {
+    if (_cur!.soft || nibOf(_cur!.tool).multiply) {
       setState(() {}); // ces encres se mélangent à ce qui est dessous : on redessine la page
     } else {
       _live.value++;
@@ -1028,7 +1175,7 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
       setState(() {});
       _live.value++;
       await store.touchInk(page, quiet: true);
-      if (desk.autoText && !c.hl) {
+      if (desk.autoText && !c.hl && !c.soft) {
         _fresh.add(c);
         _convert?.cancel();
         _convert = Timer(const Duration(milliseconds: 1400), () => _autoConvert(store, desk));
@@ -1053,7 +1200,7 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
       final hit = <bool>[];
       var any = false;
       for (var i = 0; i + 1 < s.pts.length; i += 3) {
-        final h = (Offset(s.pts[i], s.pts[i + 1]) - o).distance < r + s.width / 2;
+        final h = (Offset(s.pts[i], s.pts[i + 1]) - o).distance < r + (s.soft ? s.width * .2 : s.width / 2);
         hit.add(h);
         any = any || h;
       }
@@ -1098,7 +1245,7 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
     final desk = DeskScope.of(context);
     final pal = Pal.byId(store.theme);
     final strokes = store.inks[widget.pageKey]?.strokes ?? const <Stroke>[];
-    Stroke? preview = _cur != null && nibOf(_cur!.tool).multiply ? _cur : null;
+    Stroke? preview = _cur != null && (_cur!.soft || nibOf(_cur!.tool).multiply) ? _cur : null;
     if (_shapeA != null && _shapeB != null) {
       final parts = shapePoints(desk.shape, _shapeA!, _shapeB!);
       preview = Stroke(color: desk.penColor, width: desk.widthOf('feutre'), tool: 'feutre', pts: [for (final o in parts.first) ...[o.dx, o.dy, 0.5]]);
@@ -1123,7 +1270,7 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
               child: CustomPaint(
                 painter: InkPainter(hidden ? const [] : strokes, preview, _version + strokes.length,
                     twin: preview == null || axis == null ? null : mirrored(preview, axis),
-                    fills: hidden ? const [] : store.inks[widget.pageKey]?.fills ?? const [], selBox: box, lasso: _lasso, accent: pal.acc, dark: pal.dark, cache: _erasing || _drag.isNotEmpty || hidden ? null : _img, ratio: ratio),
+                    fills: hidden ? const [] : store.inks[widget.pageKey]?.fills ?? const [], selBox: box, lasso: _lasso, accent: pal.acc, dark: pal.dark, cache: hidden || (_erasing || _drag.isNotEmpty) && !strokes.any((s) => s.soft) ? null : _img, ratio: ratio),
                 size: Size.infinite,
               ),
             ),
@@ -1262,6 +1409,7 @@ class PenBar extends StatelessWidget {
 
     final design = [
       tool('pot', Icons.format_color_fill_rounded, 'Remplir'),
+      if (atelier) tool('pick', Icons.touch_app_outlined, 'Retoucher'),
       tool('miroir', Icons.flip_rounded, 'Miroir', lit: desk.mirror, onTap: desk.toggleMirror),
       if (atelier) ...[
         tool('calques', Icons.layers_outlined, 'Calques', lit: desk.panel == 'calques', onTap: () => desk.togglePanel('calques')),
@@ -1270,8 +1418,10 @@ class PenBar extends StatelessWidget {
         tool('gomme', Icons.auto_fix_normal_outlined, 'Gomme'),
       ],
     ];
+    final soften = [tool('flou', Icons.blur_on_rounded, 'Flou'), tool('estompe', Icons.swipe_outlined, 'Estompe')];
     final colors = store.settings.palette;
-    final isPen = nibs.any((n) => n.id == desk.tool) || desk.tool == 'forme';
+    final soft = softNibs.any((n) => n.id == desk.tool);
+    final isPen = soft || nibs.any((n) => n.id == desk.tool) || desk.tool == 'forme';
     return Material(
       color: pal.card,
       elevation: 3,
@@ -1281,7 +1431,7 @@ class PenBar extends StatelessWidget {
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
         child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          if (atelier) ...[...design, _sep(pal)], // en création, ces outils passent devant
+          if (atelier) ...[...design, ...soften, _sep(pal)], // en création, ces outils passent devant
           for (final n in nibs) pen(n),
           _sep(pal),
           Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1346,17 +1496,21 @@ class PenBar extends StatelessWidget {
                 width: 380, // toujours la même largeur : les stylos ne bougent pas quand on en change
                 height: 30,
                 child: Row(children: [
-                  Text(desk.tool == 'gomme' ? 'GOMME' : 'ÉPAISSEUR', style: body(9.5, pal.soft, w: FontWeight.w800)),
+                  Text(desk.tool == 'gomme' ? 'GOMME' : soft ? 'TAILLE' : 'ÉPAISSEUR', style: body(9.5, pal.soft, w: FontWeight.w800)),
                   Expanded(
                     child: Slider(
                       value: desk.tool == 'gomme' ? desk.eraserSize : desk.widthOf(desk.tool == 'forme' ? 'feutre' : desk.tool),
-                      min: desk.tool == 'gomme' ? 4 : 0.8,
+                      min: soft ? 8 : desk.tool == 'gomme' ? 4 : 0.8,
                       // course courte pour les stylos fins : le réglage est plus précis
-                      max: desk.tool == 'gomme' ? 40 : (desk.tool == 'forme' || nibOf(desk.tool).width >= 5 ? 30 : 10),
+                      max: soft ? 110 : desk.tool == 'gomme' ? 40 : (desk.tool == 'forme' || nibOf(desk.tool).width >= 5 ? 30 : 10),
                       activeColor: pal.acc,
                       onChanged: (v) => desk.tool == 'gomme' ? desk.setEraser(v) : desk.setWidth(desk.tool == 'forme' ? 'feutre' : desk.tool, v),
                     ),
                   ),
+                  if (soft) ...[
+                    Text('FORCE', style: body(9.5, pal.soft, w: FontWeight.w800)),
+                    Expanded(child: Slider(value: desk.force, min: 5, max: 100, activeColor: pal.acc, onChanged: desk.setForce)),
+                  ],
                   if (nibOf(desk.tool).beveled) ...[
                     Text('ANGLE', style: body(9.5, pal.soft, w: FontWeight.w800)),
                     Expanded(
@@ -1381,6 +1535,7 @@ class PenBar extends StatelessWidget {
           _sep(pal),
           if (!atelier) ...design,
           if (!atelier) tool('gomme', Icons.auto_fix_normal_outlined, 'Gomme'),
+          if (!atelier) ...soften,
           tool('lasso', Icons.gesture_rounded, 'Lasso'),
           tool('forme', _shapeIcon(desk.shape), 'Formes', onTap: () {
             if (desk.tool == 'forme') {

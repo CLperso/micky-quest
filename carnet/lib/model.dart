@@ -448,13 +448,16 @@ class Stroke {
   int color;
   double width;
   String tool; // stylo, plume, feutre, pinceau, crayon, surligneur
-  double angle; // angle du bec (plumes), en degrés
+  double angle; // angle du bec (plumes), en degrés ; pour le flou et l'estompe : leur force, de 5 à 100
   List<double> pts; // x, y, pression (triplets)
   Stroke({required this.color, required this.width, this.angle = 45, String? tool, bool hl = false, List<double>? pts})
       : tool = tool ?? (hl ? 'surligneur' : 'stylo'),
         pts = pts ?? [];
 
   bool get hl => tool == 'surligneur';
+
+  /// Ce trait ne pose pas d'encre : il adoucit ce qui est dessous.
+  bool get soft => tool == 'flou' || tool == 'estompe';
 
   factory Stroke.fromJson(Map<String, dynamic> j) => Stroke(
         color: _i(j['c'], 0xFF3B3346),
