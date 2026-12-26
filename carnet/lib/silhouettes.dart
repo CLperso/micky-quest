@@ -20,7 +20,7 @@ Path splineOf(List<Offset> p, {bool closed = true}) {
 
 List<Offset> _o(List<double> l) => [for (var i = 0; i + 1 < l.length; i += 2) Offset(l[i], l[i + 1])];
 Offset _m(Offset o) => Offset(-o.dx, o.dy);
-List<Offset> _both(List<Offset> half) => [...half, ...half.reversed.map(_m)];
+List<Offset> _both(List<Offset> half) => [...half, ...half.reversed.where((o) => o.dx != 0).map(_m)];
 
 final Path _head = splineOf(_both(_o(const [0, 2, 16, 7, 24, 24, 23, 42, 15, 58, 5, 67])));
 final Path _trunk = () {

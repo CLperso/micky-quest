@@ -1082,7 +1082,7 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
       Positioned.fill(
         child: IgnorePointer(child: RepaintBoundary(child: CustomPaint(painter: _LivePainter(() => _cur, () => aheadOf(_tail), pal.dark, axis, _live), size: Size.infinite))),
       ),
-      if (axis != null) Positioned(left: axis - 1, top: 0, bottom: 0, width: 2, child: IgnorePointer(child: CustomPaint(painter: _AxisPainter(pal.acc)))),
+      if (axis != null && desk.focusPage == widget.pageKey) Positioned(left: axis - 1, top: 0, bottom: 0, width: 2, child: IgnorePointer(child: CustomPaint(painter: _AxisPainter(pal.acc)))),
       if (box != null && _drag.isEmpty)
         Positioned(
           left: max(0.0, box.left - 8),
@@ -1217,6 +1217,7 @@ class PenBar extends StatelessWidget {
         tool('calques', Icons.layers_outlined, 'Calques', lit: desk.panel == 'calques', onTap: () => desk.togglePanel('calques')),
         tool('sil', Icons.accessibility_new_rounded, 'Silhouette', lit: desk.panel == 'sil', onTap: () => desk.togglePanel('sil')),
         if (onVariant != null) tool('variante', Icons.copy_all_rounded, 'Décliner', onTap: onVariant),
+        tool('gomme', Icons.auto_fix_normal_outlined, 'Gomme'),
       ],
     ];
     final colors = store.settings.palette;
@@ -1329,7 +1330,7 @@ class PenBar extends StatelessWidget {
           ]),
           _sep(pal),
           if (!atelier) ...design,
-          tool('gomme', Icons.auto_fix_normal_outlined, 'Gomme'),
+          if (!atelier) tool('gomme', Icons.auto_fix_normal_outlined, 'Gomme'),
           tool('lasso', Icons.gesture_rounded, 'Lasso'),
           tool('forme', _shapeIcon(desk.shape), 'Formes', onTap: () {
             if (desk.tool == 'forme') {

@@ -104,7 +104,7 @@ Future<FreePage> mixPage(Store store, String nb, BacItem a, BacItem b, Pal pal) 
     put(Deco(page: key, type: 'image', x: i == 0 ? 176 : 424, y: 146, w: w, h: h, style: {'img': await keepImage(store, it), 'shape': 'plain'}));
   }
   for (final r in mixBoxes) {
-    put(Deco(page: key, type: 'frame', x: r.center.dx, y: r.center.dy, w: r.width, h: r.height, style: {'pattern': 'thin', 'color': pal.line.toARGB32()}));
+    put(Deco(page: key, type: 'frame', x: r.center.dx, y: r.center.dy, w: r.width, h: r.height, style: {'pattern': 'thin', 'color': Color.lerp(pal.line, pal.soft, .35)!.toARGB32()}));
   }
   await store.commit();
   return p;
@@ -121,7 +121,7 @@ final mixBoxes = [
 Future<Fabric?> fabricFrom(BuildContext context, Store store, Uint8List raw) async {
   final sq = await Navigator.of(context).push<Uint8List>(MaterialPageRoute(builder: (_) => StoreScope(store: store, child: _SquareCrop(raw))));
   if (sq == null) return null;
-  final (b, _, _) = await lighten(sq, 480, quality: 82);
+  final (b, _, _) = await lighten(await shave(sq, 4), 480, quality: 82);
   final f = Fabric(color: await averageColor(b));
   await store.addImage(encodeImage(b), as: f.img);
   await store.touchFabric(f);
@@ -366,6 +366,7 @@ class MixDraft extends StatelessWidget {
               child: ClipRRect(borderRadius: BorderRadius.circular(3), child: SizedBox(width: _fit(i, 210).$1, height: _fit(i, 210).$2, child: BacPic(i))),
             );
         return Column(children: [
+          const SizedBox(height: 12), // sous le marque-page
           SizedBox(
             height: 216,
             child: a == null || b == null
@@ -558,7 +559,7 @@ class _SquareCropState extends State<_SquareCrop> {
     if (_busy) return;
     setState(() => _busy = true);
     final b = _key.currentContext!.findRenderObject() as RenderRepaintBoundary;
-    final im = await b.toImage(pixelRatio: 480 / b.size.width);
+    final im = await b.toImage(pixelRatio: 488 / b.size.width);
     final d = await im.toByteData(format: ui.ImageByteFormat.png);
     im.dispose();
     if (mounted) Navigator.pop(context, d!.buffer.asUint8List());
@@ -758,7 +759,7 @@ class CouturePanel extends StatelessWidget {
             IconButton(tooltip: 'Fermer le panneau', onPressed: () => desk.togglePanel(desk.panel), icon: Icon(Icons.close_rounded, color: pal.soft)),
           ]),
         ),
-        Expanded(child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 20), child: child)),
+        Expanded(child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 20), child: SizedBox(width: double.infinity, child: child))),
       ]),
     );
   }
@@ -1068,5 +1069,8 @@ Future<FreePage?> declineSheet(BuildContext context, FreePage p, String page) as
     ),
   );
   if (r == null) return null;
-  return r == 'copy' ? duplicatePage(store, p) : sheetOfSix(store, p, page);
+  if (r == 'copy') return duplicatePage(store, p);
+  // chaque petit dessin se remplit à part : le miroir s'éteint
+  if (Desk.main?.mirror ?? false) Desk.main!.toggleMirror();
+  return sheetOfSix(store, p, page);
 }

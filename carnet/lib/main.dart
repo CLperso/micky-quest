@@ -929,7 +929,9 @@ class _Planner extends StatelessWidget {
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
     final pal = Pal.byId(store.theme);
-    final coverColor = coverStyles[store.settings.coverStyle] ?? pal.cover;
+    final open = store.notebooks[book];
+    // un carnet de création a sa propre couleur autour des pages
+    final coverColor = open?.kind == 'atelier' ? Color.lerp(Color(open!.color), pal.card, .12)! : coverStyles[store.settings.coverStyle] ?? pal.cover;
     final tabs = pal.tabs;
 
     Widget bookTab(String label, bool on, Color c, VoidCallback f) => GestureDetector(

@@ -216,6 +216,12 @@ Future<Uint8List?> trim(Uint8List b) async {
   return _crop(im, ui.Rect.fromLTRB(x0.toDouble(), y0.toDouble(), x1 + 1.0, y1 + 1.0));
 }
 
+/// Enlève quelques pixels de bord (à moitié transparents après une capture).
+Future<Uint8List> shave(Uint8List b, double px) async {
+  final im = await decodeImage(b);
+  return _crop(im, ui.Rect.fromLTWH(px, px, im.width - px * 2, im.height - px * 2));
+}
+
 Future<Uint8List> _crop(ui.Image im, ui.Rect r, {ui.Path? clip}) async {
   final rec = ui.PictureRecorder();
   final c = ui.Canvas(rec)..translate(-r.left, -r.top);
