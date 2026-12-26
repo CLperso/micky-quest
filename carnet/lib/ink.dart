@@ -1209,6 +1209,16 @@ class PenBar extends StatelessWidget {
       );
     }
 
+    final design = [
+      tool('pot', Icons.format_color_fill_rounded, 'Remplir'),
+      if (atelier) tool('tissus', Icons.texture_rounded, 'Tissus', lit: desk.panel == 'tissus', onTap: () => desk.togglePanel('tissus')),
+      tool('miroir', Icons.flip_rounded, 'Miroir', lit: desk.mirror, onTap: desk.toggleMirror),
+      if (atelier) ...[
+        tool('calques', Icons.layers_outlined, 'Calques', lit: desk.panel == 'calques', onTap: () => desk.togglePanel('calques')),
+        tool('sil', Icons.accessibility_new_rounded, 'Silhouette', lit: desk.panel == 'sil', onTap: () => desk.togglePanel('sil')),
+        if (onVariant != null) tool('variante', Icons.copy_all_rounded, 'Décliner', onTap: onVariant),
+      ],
+    ];
     final colors = store.settings.palette;
     final isPen = nibs.any((n) => n.id == desk.tool) || desk.tool == 'forme';
     return Material(
@@ -1220,6 +1230,7 @@ class PenBar extends StatelessWidget {
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
         child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          if (atelier) ...[...design, _sep(pal)], // en création, ces outils passent devant
           for (final n in nibs) pen(n),
           _sep(pal),
           Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1317,14 +1328,7 @@ class PenBar extends StatelessWidget {
               ),
           ]),
           _sep(pal),
-          tool('pot', Icons.format_color_fill_rounded, 'Remplir'),
-          if (atelier) tool('tissus', Icons.texture_rounded, 'Tissus', lit: desk.panel == 'tissus', onTap: () => desk.togglePanel('tissus')),
-          tool('miroir', Icons.flip_rounded, 'Miroir', lit: desk.mirror, onTap: desk.toggleMirror),
-          if (atelier) ...[
-            tool('calques', Icons.layers_outlined, 'Calques', lit: desk.panel == 'calques', onTap: () => desk.togglePanel('calques')),
-            tool('sil', Icons.accessibility_new_rounded, 'Silhouette', lit: desk.panel == 'sil', onTap: () => desk.togglePanel('sil')),
-            if (onVariant != null) tool('variante', Icons.copy_all_rounded, 'Décliner', onTap: onVariant),
-          ],
+          if (!atelier) ...design,
           tool('gomme', Icons.auto_fix_normal_outlined, 'Gomme'),
           tool('lasso', Icons.gesture_rounded, 'Lasso'),
           tool('forme', _shapeIcon(desk.shape), 'Formes', onTap: () {

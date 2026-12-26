@@ -20,5 +20,5 @@ if cur:
 for c in chunks[:20]:
     msg = c.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
     print(f"::error title=test::{msg[:4000]}")
-if failed:
+if failed or "passed" not in text:  # rien à la fin : les tests ont été coupés
     sys.exit(1)
