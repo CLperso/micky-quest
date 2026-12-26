@@ -1097,7 +1097,7 @@ class _FabricDrawerState extends State<FabricDrawer> {
                   child: Container(
                     padding: const EdgeInsets.symmetric(vertical: 7),
                     decoration: BoxDecoration(color: desk.over == v ? pal.tint : pal.paper, borderRadius: BorderRadius.circular(10), border: Border.all(color: desk.over == v ? pal.acc : pal.line)),
-                    child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [Icon(i, size: 17, color: pal.ink), const SizedBox(width: 6), Text(n, style: body(12.5, pal.ink, w: FontWeight.w800))]),
+                    child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [Icon(i, size: 17, color: pal.ink), const SizedBox(width: 6), Flexible(child: Text(n, maxLines: 1, overflow: TextOverflow.fade, softWrap: false, style: body(12.5, pal.ink, w: FontWeight.w800)))]),
                   ),
                 ),
               ),

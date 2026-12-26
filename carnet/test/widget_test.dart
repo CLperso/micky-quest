@@ -760,6 +760,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.text('Lin naturel'));
     await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.takeException(), isNull, reason: 'réglages du tissu');
     expect((Desk.main!.tool, Desk.main!.fabric), ('pot', 'std-lin'));
     await tester.tap(find.text('Motif'));
     await tester.pump(const Duration(milliseconds: 300));
