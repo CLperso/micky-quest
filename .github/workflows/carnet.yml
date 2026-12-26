@@ -2,7 +2,7 @@ name: Carnet Micky
 
 on:
   push:
-    branches: [main]
+    branches: [main, couture]
     paths: ['carnet/**', '.github/workflows/carnet.yml']
   workflow_dispatch:
 
@@ -52,8 +52,9 @@ jobs:
           python3 ci/annotate.py analyze.txt
 
       - name: Tests
+        timeout-minutes: 6
         run: |
-          flutter test > test.txt 2>&1 || true
+          timeout 300 flutter test --timeout 60s > test.txt 2>&1 || true
           cat test.txt
           python3 ci/test_errors.py test.txt
 
@@ -80,7 +81,22 @@ jobs:
           if [ $code -ne 0 ]; then python3 ci/build_errors.py web.txt; exit $code; fi
           touch build/web/.nojekyll
 
+      # hors de main : rien n'est publié, on garde seulement de quoi vérifier
+      - name: Lien d'une épingle (essai)
+        if: github.ref != 'refs/heads/main'
+        run: flutter test tool/lien_test.dart 2>&1 | grep LIEN || true
+
+      - name: Garder l'essai
+        if: github.ref != 'refs/heads/main'
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: carnet/build/web
+          publish_branch: essai-web
+          force_orphan: true
+
       - name: Publier l'APK
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: carnet-v1.0.${{ github.run_number }}
@@ -91,6 +107,7 @@ jobs:
           make_latest: true
 
       - name: Mettre en ligne la version PC
+        if: github.ref == 'refs/heads/main'
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}

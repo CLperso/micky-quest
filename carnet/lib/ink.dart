@@ -41,6 +41,52 @@ const nibs = [
 
 Nib nibOf(String id) => nibs.firstWhere((n) => n.id == id, orElse: () => nibs.first);
 
+// ---------------------------------------------------------------- tissus
+/// Les photos de tissu, décodées une fois pour servir de motif aux remplissages.
+class Tex {
+  static Uint8List? Function(String id)? source; // branché sur les images du carnet
+  static final rev = ValueNotifier<int>(0); // change quand une image vient d'arriver
+  static final Map<String, ui.Image> _img = {};
+  static final Set<String> _busy = {};
+
+  static ui.Image? of(String id) {
+    final hit = _img[id];
+    if (hit != null || _busy.contains(id)) return hit;
+    final b = source?.call(id);
+    if (b == null) return null;
+    _busy.add(id);
+    () async {
+      try {
+        final c = await ui.instantiateImageCodec(b);
+        _img[id] = (await c.getNextFrame()).image;
+        rev.value++;
+      } catch (e) {
+        debugPrint('Tissu $id : $e');
+      }
+    }();
+    return null;
+  }
+
+  static const tile = 110.0; // largeur du motif sur la page, à la taille 1
+}
+
+/// Une zone remplie : couleur unie, ou tissu répété (en miroir, pour qu'on ne voie pas les raccords).
+void paintFill(Canvas canvas, Fill f) {
+  final p = Paint()..color = Color(f.color);
+  final im = f.tex.isEmpty ? null : Tex.of(f.tex);
+  if (im != null) {
+    final k = Tex.tile * f.scale / im.width;
+    p.shader = ui.ImageShader(im, TileMode.mirror, TileMode.mirror, Matrix4.diagonal3Values(k, k, 1).storage, filterQuality: FilterQuality.medium);
+    p.color = const Color(0xFF000000);
+  }
+  canvas.drawPath(fillPath(f), p);
+}
+
+/// Le reflet d'un trait de part et d'autre d'un axe vertical.
+Stroke mirrored(Stroke s, double axis) => Stroke(color: s.color, width: s.width, tool: s.tool, angle: s.angle == 45 && !nibOf(s.tool).beveled ? 45 : 180 - s.angle, pts: [
+      for (var i = 0; i < s.pts.length; i++) i % 3 == 0 ? 2 * axis - s.pts[i] : s.pts[i],
+    ]);
+
 // ---------------------------------------------------------------- tracé
 final _cache = Expando<Path>();
 
@@ -73,7 +119,7 @@ class InkCache {
 
   /// Met l'image à jour si besoin. Ensuite, il ne reste à dessiner que les traits à partir de [count].
   void update(List<Stroke> strokes, List<Fill> fills, Size size, double ratio, bool dark) {
-    final f = Object.hashAll(fills.map(identityHashCode));
+    final f = Object.hash(Tex.rev.value, Object.hashAll(fills.map(identityHashCode)));
     var ok = ratio == _ratio && dark == _dark && f == _fills && strokes.length >= count;
     for (var i = 0; ok && i < count; i++) {
       if (_sigOf(strokes[i]) != _sig[i]) ok = false;
@@ -90,7 +136,7 @@ class InkCache {
     c.scale(ratio);
     if (old == null) {
       for (final x in fills) {
-        c.drawPath(fillPath(x), Paint()..color = Color(x.color));
+        paintFill(c, x);
       }
       for (final s in strokes) {
         if (s.hl) paintStroke(c, s, dark: dark);
@@ -241,8 +287,76 @@ Path fillPath(Fill f) {
   return p;
 }
 
+/// Remplit depuis [start] sans franchir les murs. Avec [gap], les ouvertures plus petites que 2 × gap sont
+/// considérées comme fermées. Renvoie la zone, et si elle touche le bord de la page (dessin ouvert).
+(Uint8List, bool)? _flood(Uint8List wall, int w, int h, int start, int gap) {
+  var block = wall;
+  if (gap > 0) {
+    // murs épaissis : distance de Manhattan au trait le plus proche
+    block = Uint8List.fromList(wall);
+    var edge = [for (var i = 0; i < w * h; i++) if (wall[i] != 0) i];
+    for (var g = 0; g < gap; g++) {
+      final next = <int>[];
+      for (final i in edge) {
+        final x = i % w, y = i ~/ w;
+        void put(int n) {
+          if (block[n] == 0) {
+            block[n] = 1;
+            next.add(n);
+          }
+        }
+
+        if (x > 0) put(i - 1);
+        if (x < w - 1) put(i + 1);
+        if (y > 0) put(i - w);
+        if (y < h - 1) put(i + w);
+      }
+      edge = next;
+    }
+  }
+  if (block[start] != 0) return null;
+  final mark = Uint8List(w * h);
+  final q = Int32List(w * h);
+  var head = 0, tail = 0, open = false;
+  void push(int n) {
+    if (mark[n] == 0 && block[n] == 0) {
+      mark[n] = 1;
+      q[tail++] = n;
+    }
+  }
+
+  push(start);
+  while (head < tail) {
+    final i = q[head++];
+    final x = i % w, y = i ~/ w;
+    if (x == 0 || y == 0 || x == w - 1 || y == h - 1) open = true;
+    if (x > 0) push(i - 1);
+    if (x < w - 1) push(i + 1);
+    if (y > 0) push(i - w);
+    if (y < h - 1) push(i + w);
+  }
+  // on regagne la place prise par les murs épaissis, sans passer sur les vrais traits
+  var from = 0;
+  for (var g = 0; g < gap; g++) {
+    final end = tail;
+    for (var k = from; k < end; k++) {
+      final i = q[k];
+      final x = i % w, y = i ~/ w;
+      for (final n in [if (x > 0) i - 1, if (x < w - 1) i + 1, if (y > 0) i - w, if (y < h - 1) i + w]) {
+        if (mark[n] == 0 && wall[n] == 0) {
+          mark[n] = 1;
+          q[tail++] = n;
+        }
+      }
+    }
+    from = end;
+  }
+  return (mark, open);
+}
+
 /// Pot de peinture : remplit la zone fermée autour de [at], en s'arrêtant sur les traits.
-Future<Fill?> computeFill(List<Stroke> strokes, Size size, Offset at, int color) async {
+/// Un dessin qui n'est pas tout à fait fermé est rempli quand même, sans déborder sur la page.
+Future<Fill?> computeFill(List<Stroke> strokes, Size size, Offset at, int color, {String tex = '', double scale = 1}) async {
   final w = size.width.ceil(), h = size.height.ceil();
   if (w <= 0 || h <= 0) return null;
   final rec = ui.PictureRecorder();
@@ -257,23 +371,23 @@ Future<Fill?> computeFill(List<Stroke> strokes, Size size, Offset at, int color)
   final px = bd.buffer.asUint8List();
   final x0 = at.dx.floor(), y0 = at.dy.floor();
   if (x0 < 0 || y0 < 0 || x0 >= w || y0 >= h) return null;
-  bool wall(int i) => px[i * 4 + 3] > 90;
-  if (wall(y0 * w + x0)) return null;
-  final mark = Uint8List(w * h);
-  final q = Int32List(w * h);
-  var head = 0, tail = 0;
-  q[tail++] = y0 * w + x0;
-  mark[y0 * w + x0] = 1;
-  while (head < tail) {
-    final i = q[head++];
-    final x = i % w, y = i ~/ w;
-    for (final n in [if (x > 0) i - 1, if (x < w - 1) i + 1, if (y > 0) i - w, if (y < h - 1) i + w]) {
-      if (mark[n] == 0 && !wall(n)) {
-        mark[n] = 1;
-        q[tail++] = n;
+  final wall = Uint8List(w * h);
+  for (var i = 0; i < w * h; i++) {
+    if (px[i * 4 + 3] > 90) wall[i] = 1;
+  }
+  final start = y0 * w + x0;
+  if (wall[start] != 0) return null;
+  var res = _flood(wall, w, h, start, 0)!;
+  if (res.$2) {
+    for (final gap in const [3, 6, 11]) {
+      final r = _flood(wall, w, h, start, gap);
+      if (r != null && !r.$2) {
+        res = r;
+        break;
       }
     }
   }
+  final mark = res.$1;
   // on déborde un peu sous les traits pour ne laisser aucun liseré blanc
   for (var pass = 0; pass < 2; pass++) {
     final add = <int>[];
@@ -301,13 +415,13 @@ Future<Fill?> computeFill(List<Stroke> strokes, Size size, Offset at, int color)
       }
     }
   }
-  return runs.isEmpty ? null : Fill(color: color, runs: runs);
+  return runs.isEmpty ? null : Fill(color: color, runs: runs, tex: tex, scale: scale);
 }
 
 class InkPainter extends CustomPainter {
   final List<Stroke> strokes;
   final List<Fill> fills;
-  final Stroke? cur;
+  final Stroke? cur, twin; // le trait en cours, et son reflet
   final int version;
   final Rect? selBox;
   final List<Offset>? lasso;
@@ -315,7 +429,7 @@ class InkPainter extends CustomPainter {
   final bool dark;
   final InkCache? cache;
   final double ratio; // pixels de l'image par unité de page
-  InkPainter(this.strokes, this.cur, this.version, {this.fills = const [], this.selBox, this.lasso, this.accent = const Color(0xFFB0707A), this.dark = false, this.cache, this.ratio = 2});
+  InkPainter(this.strokes, this.cur, this.version, {this.fills = const [], this.selBox, this.lasso, this.accent = const Color(0xFFB0707A), this.dark = false, this.cache, this.ratio = 2, this.twin}) : super(repaint: Tex.rev);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -327,17 +441,21 @@ class InkPainter extends CustomPainter {
       canvas.drawImageRect(img, Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()), Rect.fromLTWH(0, 0, img.width / ratio, img.height / ratio), Paint()..filterQuality = FilterQuality.medium);
     } else {
       for (final f in fills) {
-        canvas.drawPath(fillPath(f), Paint()..color = Color(f.color));
+        paintFill(canvas, f);
       }
     }
     for (final s in rest) {
       if (s.hl) paintStroke(canvas, s, dark: dark);
     }
-    if (cur != null && cur!.hl) paintStroke(canvas, cur!, dark: dark);
+    for (final c in [cur, twin]) {
+      if (c != null && c.hl) paintStroke(canvas, c, dark: dark);
+    }
     for (final s in rest) {
       if (!s.hl) paintStroke(canvas, s, dark: dark);
     }
-    if (cur != null && !cur!.hl) paintStroke(canvas, cur!, dark: dark);
+    for (final c in [cur, twin]) {
+      if (c != null && !c.hl) paintStroke(canvas, c, dark: dark);
+    }
     canvas.restore();
     final dash = Paint()
       ..color = accent
@@ -454,18 +572,21 @@ class _LivePainter extends CustomPainter {
   final Stroke? Function() stroke;
   final Offset? Function() ahead;
   final bool dark;
-  _LivePainter(this.stroke, this.ahead, this.dark, Listenable repaint) : super(repaint: repaint);
+  final double? axis; // miroir
+  _LivePainter(this.stroke, this.ahead, this.dark, this.axis, Listenable repaint) : super(repaint: repaint);
   @override
   void paint(Canvas canvas, Size size) {
     final s = stroke();
     if (s == null || nibOf(s.tool).multiply) return;
     canvas.clipRect(Offset.zero & size);
     final a = ahead();
-    paintStroke(canvas, a == null ? s : Stroke(color: s.color, width: s.width, tool: s.tool, angle: s.angle, pts: [...s.pts, a.dx, a.dy, .5]), dark: dark);
+    final now = a == null ? s : Stroke(color: s.color, width: s.width, tool: s.tool, angle: s.angle, pts: [...s.pts, a.dx, a.dy, .5]);
+    paintStroke(canvas, now, dark: dark);
+    if (axis != null) paintStroke(canvas, mirrored(now, axis!), dark: dark);
   }
 
   @override
-  bool shouldRepaint(_LivePainter o) => o.dark != dark;
+  bool shouldRepaint(_LivePainter o) => o.dark != dark || o.axis != axis;
 }
 
 /// Où sera la pointe dans quelques millisecondes, le temps que l'écran affiche le trait.
@@ -611,6 +732,7 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
   }
 
   List<Stroke> _strokes(Store store) => store.ink(widget.pageKey).strokes;
+  double? _axis(Store store, Desk desk) => desk.mirror ? store.mirrorAxis(widget.pageKey) : null;
 
   void _down(PointerDownEvent e, Store store, Desk desk) {
     if (e.kind == PointerDeviceKind.touch) {
@@ -664,7 +786,7 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
       return;
     }
     if (desk.tool == 'placer') {
-      final g = store.guide(widget.pageKey);
+      final g = store.guide('${widget.pageKey}${desk.placing}');
       if (g == null) return;
       _guideStart = pos;
       _guideX0 = g.x;
@@ -717,7 +839,7 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
     if (e.pointer != _pointer) return;
     final pos = e.localPosition;
     if (_guideStart != null) {
-      final g = store.guide(widget.pageKey);
+      final g = store.guide('${widget.pageKey}${desk.placing}');
       final sz = context.size;
       if (g != null && sz != null) {
         g.x = (_guideX0 + (pos.dx - _guideStart!.dx) / sz.width).clamp(-0.5, 1.5);
@@ -777,7 +899,7 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
     final page = widget.pageKey;
     if (_guideStart != null) {
       _guideStart = null;
-      final g = store.guide(page);
+      final g = store.guide('$page${desk.placing}');
       if (g != null) await store.touchGuide(g);
       return;
     }
@@ -815,7 +937,9 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
       if ((b - a).distance < 4) return;
       store.snapshot(page);
       for (final part in shapePoints(desk.shape, a, b)) {
-        _strokes(store).add(Stroke(color: desk.penColor, width: desk.widthOf('feutre'), tool: 'feutre', pts: [for (final o in part) ...[o.dx, o.dy, 0.5]]));
+        final s = Stroke(color: desk.penColor, width: desk.widthOf('feutre'), tool: 'feutre', pts: [for (final o in part) ...[o.dx, o.dy, 0.5]]);
+        final axis = _axis(store, desk);
+        _strokes(store).addAll([s, if (axis != null) mirrored(s, axis)]);
       }
       await store.touchInk(page);
       return;
@@ -823,8 +947,10 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
     final c = _cur;
     _cur = null;
     if (c != null && c.pts.isNotEmpty) {
-      store.snapshotStroke(page, c);
-      _strokes(store).add(c);
+      final axis = _axis(store, desk);
+      final twin = axis == null ? null : mirrored(c, axis);
+      store.snapshotStroke(page, c, twin);
+      _strokes(store).addAll([c, if (twin != null) twin]);
       setState(() {});
       _live.value++;
       await store.touchInk(page, quiet: true);
@@ -843,17 +969,31 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
     if (size == null) return;
     final page = widget.pageKey;
     final ink = store.ink(page);
-    final f = await computeFill(ink.strokes, size, pos, desk.penColor);
-    if (f == null) return;
-    store.snapshot(page);
-    // un nouveau remplissage au même endroit remplace l'ancien
-    ink.fills.removeWhere((x) => x.contains(pos));
-    ink.fills.add(f);
+    final fab = store.fabrics[desk.fabric];
+    final axis = _axis(store, desk);
+    final out = <Fill>[];
+    for (final at in [pos, if (axis != null) Offset(2 * axis - pos.dx, pos.dy)]) {
+      if (out.any((x) => x.contains(at))) continue; // les deux côtés forment une seule zone
+      final f = await computeFill(ink.strokes, size, at, fab?.color ?? desk.penColor, tex: fab?.img ?? '', scale: fab?.scale ?? 1);
+      if (f == null) continue;
+      if (out.isEmpty) store.snapshot(page);
+      // un nouveau remplissage au même endroit remplace l'ancien
+      ink.fills.removeWhere((x) => x.contains(at));
+      ink.fills.add(f);
+      out.add(f);
+    }
+    if (out.isEmpty) return;
     await store.touchInk(page);
     if (mounted) setState(() => _version++);
   }
 
   void _eraseAt(Offset o, Store store, Desk desk) {
+    _rub(o, store, desk);
+    final axis = _axis(store, desk);
+    if (axis != null) _rub(Offset(2 * axis - o.dx, o.dy), store, desk);
+  }
+
+  void _rub(Offset o, Store store, Desk desk) {
     final strokes = _strokes(store);
     final r = desk.eraserSize;
     var changed = false;
@@ -916,6 +1056,8 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
     // assez fin pour l'écran au zoom actuel, sans créer d'image démesurée
     final ratio = (MediaQuery.devicePixelRatioOf(context) * PageScale.of(context) * ZoomScale.of(context) * 1.4).clamp(1.5, 5.0);
     final box = active && desk.tool == 'lasso' ? desk.selBox(widget.pageKey) : null;
+    final axis = active ? _axis(store, desk) : null;
+    final hidden = active && desk.hideInk && _cur == null;
     return Stack(clipBehavior: Clip.none, children: [
       Positioned.fill(
         child: IgnorePointer(
@@ -928,8 +1070,9 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
             onPointerCancel: (e) => _up(e, store, desk),
             child: RepaintBoundary(
               child: CustomPaint(
-                painter: InkPainter(strokes, preview, _version + strokes.length,
-                    fills: store.inks[widget.pageKey]?.fills ?? const [], selBox: box, lasso: _lasso, accent: pal.acc, dark: pal.dark, cache: _erasing || _drag.isNotEmpty ? null : _img, ratio: ratio),
+                painter: InkPainter(hidden ? const [] : strokes, preview, _version + strokes.length,
+                    twin: preview == null || axis == null ? null : mirrored(preview, axis),
+                    fills: hidden ? const [] : store.inks[widget.pageKey]?.fills ?? const [], selBox: box, lasso: _lasso, accent: pal.acc, dark: pal.dark, cache: _erasing || _drag.isNotEmpty || hidden ? null : _img, ratio: ratio),
                 size: Size.infinite,
               ),
             ),
@@ -937,8 +1080,9 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
         ),
       ),
       Positioned.fill(
-        child: IgnorePointer(child: RepaintBoundary(child: CustomPaint(painter: _LivePainter(() => _cur, () => aheadOf(_tail), pal.dark, _live), size: Size.infinite))),
+        child: IgnorePointer(child: RepaintBoundary(child: CustomPaint(painter: _LivePainter(() => _cur, () => aheadOf(_tail), pal.dark, axis, _live), size: Size.infinite))),
       ),
+      if (axis != null && desk.focusPage == widget.pageKey) Positioned(left: axis - 1, top: 0, bottom: 0, width: 2, child: IgnorePointer(child: CustomPaint(painter: _AxisPainter(pal.acc)))),
       if (box != null && _drag.isEmpty)
         Positioned(
           left: max(0.0, box.left - 8),
@@ -947,6 +1091,25 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
         ),
     ]);
   }
+}
+
+/// L'axe du miroir, en pointillé.
+class _AxisPainter extends CustomPainter {
+  final Color c;
+  _AxisPainter(this.c);
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()
+      ..color = c.withValues(alpha: .7)
+      ..strokeWidth = 1.4
+      ..strokeCap = StrokeCap.round;
+    for (var y = 4.0; y < size.height; y += 11) {
+      canvas.drawLine(Offset(size.width / 2, y), Offset(size.width / 2, y + 3.5), p);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_AxisPainter o) => o.c != c;
 }
 
 /// Actions sur la sélection au lasso.
@@ -998,7 +1161,9 @@ class _SelBar extends StatelessWidget {
 // ---------------------------------------------------------------- la trousse
 class PenBar extends StatelessWidget {
   final VoidCallback? onRecognize;
-  const PenBar({super.key, this.onRecognize});
+  final bool atelier; // carnet de création : tissus, silhouettes, calques d'images
+  final VoidCallback? onVariant;
+  const PenBar({super.key, this.onRecognize, this.atelier = false, this.onVariant});
 
   @override
   Widget build(BuildContext context) {
@@ -1025,8 +1190,8 @@ class PenBar extends StatelessWidget {
       );
     }
 
-    Widget tool(String id, IconData icon, String name, {VoidCallback? onTap}) {
-      final on = desk.tool == id;
+    Widget tool(String id, IconData icon, String name, {VoidCallback? onTap, bool? lit}) {
+      final on = lit ?? desk.tool == id;
       return Tooltip(
         message: name,
         child: InkWell(
@@ -1044,6 +1209,17 @@ class PenBar extends StatelessWidget {
       );
     }
 
+    final design = [
+      tool('pot', Icons.format_color_fill_rounded, 'Remplir'),
+      if (atelier) tool('tissus', Icons.texture_rounded, 'Tissus', lit: desk.panel == 'tissus', onTap: () => desk.togglePanel('tissus')),
+      tool('miroir', Icons.flip_rounded, 'Miroir', lit: desk.mirror, onTap: desk.toggleMirror),
+      if (atelier) ...[
+        tool('calques', Icons.layers_outlined, 'Calques', lit: desk.panel == 'calques', onTap: () => desk.togglePanel('calques')),
+        tool('sil', Icons.accessibility_new_rounded, 'Silhouette', lit: desk.panel == 'sil', onTap: () => desk.togglePanel('sil')),
+        if (onVariant != null) tool('variante', Icons.copy_all_rounded, 'Décliner', onTap: onVariant),
+        tool('gomme', Icons.auto_fix_normal_outlined, 'Gomme'),
+      ],
+    ];
     final colors = store.settings.palette;
     final isPen = nibs.any((n) => n.id == desk.tool) || desk.tool == 'forme';
     return Material(
@@ -1055,6 +1231,7 @@ class PenBar extends StatelessWidget {
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
         child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          if (atelier) ...[...design, _sep(pal)], // en création, ces outils passent devant
           for (final n in nibs) pen(n),
           _sep(pal),
           Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1085,7 +1262,7 @@ class PenBar extends StatelessWidget {
                 ),
               ),
             ]),
-            if (desk.tool == 'placer' && store.guide(desk.focusPage) != null)
+            if (!atelier && desk.tool == 'placer' && store.guide(desk.focusPage) != null)
               Builder(builder: (context) {
                 final g = store.guide(desk.focusPage)!;
                 final big = const ['dessin', 'lettrage', 'image'].contains(g.type);
@@ -1152,8 +1329,8 @@ class PenBar extends StatelessWidget {
               ),
           ]),
           _sep(pal),
-          tool('pot', Icons.format_color_fill_rounded, 'Remplir'),
-          tool('gomme', Icons.auto_fix_normal_outlined, 'Gomme'),
+          if (!atelier) ...design,
+          if (!atelier) tool('gomme', Icons.auto_fix_normal_outlined, 'Gomme'),
           tool('lasso', Icons.gesture_rounded, 'Lasso'),
           tool('forme', _shapeIcon(desk.shape), 'Formes', onTap: () {
             if (desk.tool == 'forme') {
@@ -1163,9 +1340,9 @@ class PenBar extends StatelessWidget {
               desk.setTool('forme');
             }
           }),
-          tool('calque', Icons.layers_outlined, 'Calque', onTap: () => showGuideSheet(context, desk.focusPage)),
-          if (hasGuide(store, desk.focusPage)) tool('placer', Icons.open_with_rounded, 'Placer'),
-          if (hasGuide(store, desk.focusPage))
+          if (!atelier) tool('calque', Icons.layers_outlined, 'Calque', onTap: () => showGuideSheet(context, desk.focusPage)),
+          if (!atelier && hasGuide(store, desk.focusPage)) tool('placer', Icons.open_with_rounded, 'Placer'),
+          if (!atelier && hasGuide(store, desk.focusPage))
             tool('oeil', store.guide(desk.focusPage)!.visible ? Icons.visibility_outlined : Icons.visibility_off_outlined, store.guide(desk.focusPage)!.visible ? 'Cacher' : 'Montrer',
                 onTap: () => toggleGuide(store, desk.focusPage)),
           tool('undo', Icons.undo_rounded, 'Annuler', onTap: () {

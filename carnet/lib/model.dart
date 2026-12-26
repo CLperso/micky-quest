@@ -272,11 +272,11 @@ class Bookmark {
   Map<String, dynamic> toJson() => {'id': id, 'page': page, 'cat': cat, 'note': note, 'mod': mod, 'del': del};
 }
 
-/// Un carnet : l'agenda, un journal, ou un carnet de pages (voyage, thèse…).
+/// Un carnet : l'agenda, un journal, un carnet de pages (voyage, thèse…) ou un carnet de création (couture…).
 class Notebook {
   String id;
   String title, sub;
-  String kind; // agenda, journal, pages
+  String kind; // agenda, journal, pages, atelier (inspirations, pages, tissus)
   int color; // couverture
   String theme; // palette du carnet ('' = celle de « Mon style »)
   double order;
@@ -476,8 +476,10 @@ class Guide {
   String text, font; // lettrage
   double size, y, angle, spacing; // taille du lettrage / position / pente / interligne
   String img;
-  String motif; // dessin : marguerite, tulipe, rose, branche, couronne, feuilles, construction, chat, coeur
+  String motif; // dessin : marguerite, tulipe, rose, branche, couronne, feuilles, construction, chat, coeur ; ou silhouette
   double x;
+  double rot; // rotation d'une image, en degrés
+  bool flip; // image retournée, comme dans un miroir
   int mod;
   bool del;
   Guide(
@@ -494,6 +496,8 @@ class Guide {
       this.img = '',
       this.motif = 'marguerite',
       this.x = 0.5,
+      this.rot = 0,
+      this.flip = false,
       int? mod,
       this.del = false})
       : mod = mod ?? nowMs();
@@ -512,11 +516,13 @@ class Guide {
         img: _s(j['img']),
         motif: _s(j['motif'], 'marguerite'),
         x: _d(j['x'], 0.5),
+        rot: _d(j['rt']),
+        flip: _b(j['fl']),
         mod: _i(j['mod']),
         del: _b(j['del']),
       );
   Map<String, dynamic> toJson() =>
-      {'page': page, 'type': type, 'op': opacity, 'vis': visible, 'text': text, 'font': font, 'size': size, 'y': y, 'angle': angle, 'sp': spacing, 'img': img, 'motif': motif, 'x': x, 'mod': mod, 'del': del};
+      {'page': page, 'type': type, if (rot != 0) 'rt': rot, if (flip) 'fl': true, 'op': opacity, 'vis': visible, 'text': text, 'font': font, 'size': size, 'y': y, 'angle': angle, 'sp': spacing, 'img': img, 'motif': motif, 'x': x, 'mod': mod, 'del': del};
 }
 
 /// Une page libre du carnet (journal, dessin, mind map…).
@@ -564,9 +570,13 @@ class InkPage {
 class Fill {
   int color;
   List<int> runs;
-  Fill({required this.color, required this.runs});
-  factory Fill.fromJson(Map<String, dynamic> j) => Fill(color: _i(j['c'], 0xFFD7A6A8), runs: j['r'] is List ? (j['r'] as List).map((e) => (e as num).toInt()).toList() : []);
-  Map<String, dynamic> toJson() => {'c': color, 'r': runs};
+  String tex; // image d'un tissu ('' = couleur unie ; la couleur sert alors en attendant l'image)
+  double scale; // taille du motif
+  Fill({required this.color, required this.runs, this.tex = '', this.scale = 1});
+  factory Fill.fromJson(Map<String, dynamic> j) =>
+      Fill(color: _i(j['c'], 0xFFD7A6A8), runs: j['r'] is List ? (j['r'] as List).map((e) => (e as num).toInt()).toList() : [], tex: _s(j['x']), scale: _d(j['k'], 1));
+  Map<String, dynamic> toJson() => {'c': color, 'r': runs, if (tex.isNotEmpty) 'x': tex, if (scale != 1) 'k': scale};
+  Fill copy() => Fill(color: color, runs: [...runs], tex: tex, scale: scale);
 
   bool contains(Offset o) {
     final y = o.dy.floor(), x = o.dx;
@@ -575,6 +585,26 @@ class Fill {
     }
     return false;
   }
+}
+
+/// Un tissu de la tissuthèque. Sa photo est rangée avec les images du carnet (« fab-<id> »).
+class Fabric {
+  String id;
+  String name;
+  String size; // « 60 × 40 », « chute », « 1 m »…
+  double scale; // taille du motif
+  int color; // couleur moyenne
+  double order;
+  int mod;
+  bool del;
+  Fabric({String? id, this.name = '', this.size = '', this.scale = 1, this.color = 0xFFDCCBB1, double? order, int? mod, this.del = false})
+      : id = id ?? newId(),
+        order = order ?? nowMs().toDouble(),
+        mod = mod ?? nowMs();
+  String get img => 'fab-$id';
+  factory Fabric.fromJson(Map<String, dynamic> j) => Fabric(
+      id: _s(j['id']), name: _s(j['name']), size: _s(j['size']), scale: _d(j['k'], 1), color: _i(j['c'], 0xFFDCCBB1), order: _d(j['order']), mod: _i(j['mod']), del: _b(j['del']));
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'size': size, 'k': scale, 'c': color, 'order': order, 'mod': mod, 'del': del};
 }
 
 /// Le papier d'une page (couleur et motif), ou « default ».

@@ -37,6 +37,7 @@ class Store extends ChangeNotifier {
   final Map<String, JEntry> journals = {};
   final Map<String, Bookmark> bookmarks = {};
   final Map<String, Notebook> notebooks = {};
+  final Map<String, Fabric> fabrics = {};
   /// Palette du carnet ouvert (non enregistrée) ; sinon celle de « Mon style ».
   String themeOverride = '';
   String get theme => themeOverride.isNotEmpty ? themeOverride : settings.theme;
@@ -167,6 +168,7 @@ class Store extends ChangeNotifier {
         'jrn': journals.values.map((e) => e.toJson()).toList(),
         'bm': bookmarks.values.map((e) => e.toJson()).toList(),
         'nbk': notebooks.values.map((e) => e.toJson()).toList(),
+        'fab': fabrics.values.map((e) => e.toJson()).toList(),
         'seeded': seeded.toList(),
         if (withImages) 'imgs': {for (final k in images.keys) k: {'d': images[k], 'mod': imageMod[k] ?? 0}},
         if (withImages) 'settings': settings.syncJson(),
@@ -203,6 +205,7 @@ class Store extends ChangeNotifier {
     merge<JEntry>(journals, _list(j, 'jrn'), JEntry.fromJson, (e) => e.id, (e) => e.mod);
     merge<Bookmark>(bookmarks, _list(j, 'bm'), Bookmark.fromJson, (e) => e.id, (e) => e.mod);
     merge<Notebook>(notebooks, _list(j, 'nbk'), Notebook.fromJson, (e) => e.id, (e) => e.mod);
+    merge<Fabric>(fabrics, _list(j, 'fab'), Fabric.fromJson, (e) => e.id, (e) => e.mod);
     if (j['seeded'] is List) seeded.addAll((j['seeded'] as List).map((e) => '$e'));
     if (j['imgs'] is Map) {
       for (final e in (j['imgs'] as Map).entries) {
@@ -586,6 +589,25 @@ class Store extends ChangeNotifier {
     ]) {
       notebooks.putIfAbsent(n.id, () => n);
     }
+    // le carnet de couture : celui qui existe déjà le devient, sinon on en ajoute un (une seule fois)
+    if (seeded.add('nb:couture')) {
+      final mine = notebooks.values.where((n) => !n.del && n.kind == 'pages' && n.id != 'pages' && n.title.toLowerCase().contains('coutur')).toList();
+      if (mine.isNotEmpty) {
+        mine.first
+          ..kind = 'atelier'
+          ..mod = nowMs();
+      } else {
+        notebooks.putIfAbsent('couture', () => Notebook(id: 'couture', title: 'Couture', sub: 'idées & patrons', kind: 'atelier', color: 0xFF8FA3B8, order: 4, mod: 1));
+      }
+    }
+  }
+
+  // ---------- tissus ----------
+  List<Fabric> get activeFabrics => fabrics.values.where((f) => !f.del).toList()..sort((a, b) => b.order.compareTo(a.order));
+  Future<void> touchFabric(Fabric f) async {
+    f.mod = nowMs();
+    fabrics[f.id] = f;
+    await commit();
   }
 
   List<Notebook> get activeNotebooks => notebooks.values.where((n) => !n.del).toList()..sort((a, b) => a.order.compareTo(b.order));
@@ -677,7 +699,7 @@ class Store extends ChangeNotifier {
   List<Deco> pageDecos(String page) => decos.values.where((d) => !d.del && d.page == page).toList()..sort((a, b) => a.z.compareTo(b.z));
   int topZ(String page) => pageDecos(page).fold(0, (a, d) => max(a, d.z)) + 1;
 
-  final List<(String, String, String, Stroke?, int)> _undo = []; // (page, decos json, encre json) ou (page, trait ajouté, sa place)
+  final List<(String, String, String, List<Stroke>?, int)> _undo = []; // (page, decos json, encre json) ou (page, traits ajoutés, leur place)
 
   void snapshot(String page) {
     _undo.add((page, jsonEncode(pageDecos(page).map((d) => d.toJson()).toList()), jsonEncode(inks[page]?.toJson()), null, 0));
@@ -685,8 +707,9 @@ class Store extends ChangeNotifier {
   }
 
   /// Avant d'ajouter un trait : on retient juste le trait, sans recopier toute la page.
-  void snapshotStroke(String page, Stroke s) {
-    _undo.add((page, '', '', s, ink(page).strokes.length));
+  /// [twin] : son reflet, si le miroir est allumé.
+  void snapshotStroke(String page, Stroke s, [Stroke? twin]) {
+    _undo.add((page, '', '', [s, if (twin != null) twin], ink(page).strokes.length));
     if (_undo.length > 60) _undo.removeAt(0);
   }
 
@@ -697,7 +720,9 @@ class Store extends ChangeNotifier {
     final (page, dj, ij, added, at) = _undo.removeLast();
     if (added != null) {
       final l = this.ink(page).strokes;
-      if (!l.remove(added) && at < l.length) l.removeAt(at);
+      for (final s in added) {
+        if (!l.remove(s) && at < l.length) l.removeAt(at);
+      }
       await touchInk(page);
       return;
     }
@@ -807,6 +832,15 @@ class Store extends ChangeNotifier {
     return g == null || g.del ? null : g;
   }
 
+  /// L'axe du miroir : le milieu de l'image ou de la silhouette posée, sinon le milieu de la page.
+  double mirrorAxis(String page) {
+    for (final k in [page, '$page#sil']) {
+      final g = guide(k);
+      if (g != null && g.visible && (g.type == 'image' || g.type == 'silhouette')) return g.x * pageW;
+    }
+    return pageW / 2;
+  }
+
   Future<void> touchGuide(Guide g) async {
     g.mod = nowMs();
     guides[g.page] = g;
@@ -828,6 +862,7 @@ class Store extends ChangeNotifier {
   }
 
   Future<void> touchFree(FreePage p) async {
+    freePages[p.id] = p;
     p.mod = nowMs();
     await commit();
   }

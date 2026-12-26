@@ -1,9 +1,13 @@
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:archive/archive.dart';
 
 import 'package:carnet_micky/art.dart';
+import 'package:carnet_micky/bac.dart';
+import 'package:carnet_micky/couture.dart';
+import 'package:carnet_micky/silhouettes.dart';
 import 'package:carnet_micky/stickers.dart';
 import 'package:carnet_micky/canvas.dart';
 import 'package:carnet_micky/index.dart';
@@ -19,7 +23,10 @@ import 'package:carnet_micky/pages/shelf.dart';
 import 'package:carnet_micky/store.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -402,5 +409,215 @@ void main() {
     await store.undo();
     expect(store.pageDecos(k2).length, 1);
     expect(store.pageDecos(k1), isEmpty);
+  });
+
+  // ------------------------------------------------------------ carnet de couture
+  Future<Uint8List> photo(int w, int h, Color c) async {
+    final rec = ui.PictureRecorder();
+    Canvas(rec)
+      ..drawRect(Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()), Paint()..color = c)
+      ..drawCircle(Offset(w / 2, h / 2), w / 5, Paint()..color = const Color(0xFFFFFFFF));
+    final im = await rec.endRecording().toImage(w, h);
+    return (await im.toByteData(format: ui.ImageByteFormat.png))!.buffer.asUint8List();
+  }
+
+  Stroke loop(Offset c, double r, {double gap = 0}) =>
+      Stroke(color: 0xFF000000, width: 2.6, tool: 'bille', pts: [for (var i = 0; i <= 100; i++) ...[c.dx + r * math.cos(gap / 2 + i * (2 * math.pi - gap) / 100), c.dy + r * math.sin(gap / 2 + i * (2 * math.pi - gap) / 100), .5]]);
+
+  test('l’image d’un lien partagé est trouvée', () async {
+    expect(linkIn('Regarde https://pin.it/4abCD !'), 'https://pin.it/4abCD');
+    expect(imageInHtml('<meta content="https://i.pinimg.com/236x/a/b.jpg?x=1&amp;y=2" property="og:image">'), 'https://i.pinimg.com/736x/a/b.jpg?x=1&y=2');
+    expect(imageInHtml(r'{"url":"https:\/\/i.pinimg.com\/474x\/c\/d.jpg"}'), 'https://i.pinimg.com/736x/c/d.jpg');
+    expect(imageInHtml('<p>rien</p>'), isNull);
+    final big = Uint8List(600);
+    final got = await imageFromLink('https://pin.it/x',
+        client: MockClient((r) async => r.url.host == 'i.pinimg.com' ? http.Response.bytes(big, 200, headers: {'content-type': 'image/jpeg'}) : http.Response('<meta property="og:image" content="https://i.pinimg.com/736x/a.jpg">', 200)));
+    expect(got!.length, 600);
+    expect(await imageFromLink('https://exemple.fr', client: MockClient((_) async => http.Response('rien', 200))), isNull);
+  });
+
+  testWidgets('les photos sont allégées, détourées, et gardent leurs proportions', (tester) async {
+    await tester.runAsync(() async {
+      final raw = await photo(1800, 900, const Color(0xFF3366AA));
+      final (b, w, h) = await lighten(raw, 1400);
+      expect((w, h), (1400, 700));
+      expect(b.sublist(0, 2), [0xFF, 0xD8]); // JPEG
+      final back = await decodeImage(b);
+      expect((back.width, back.height), (1400, 700));
+      final avg = await averageColor(await photo(40, 40, const Color(0xFF204060)));
+      expect(avg >> 24 & 0xFF, 255);
+      final cut = await cutOut(raw, const [Offset(.25, .25), Offset(.75, .25), Offset(.75, .75), Offset(.25, .75)]);
+      final c = await decodeImage(cut!);
+      expect(c.width, lessThan(560));
+      expect(await cutOut(raw, const [Offset(.1, .1), Offset(.2, .2)]), isNull);
+      final i = BacItem.of('1766-abc_1400x700.jpg', b)!;
+      expect((i.w, i.h, i.png, i.file), (1400, 700, false, '1766-abc_1400x700.jpg'));
+    });
+  });
+
+  testWidgets('un tissu remplit un dessin, même mal fermé, sans déborder', (tester) async {
+    await tester.runAsync(() async {
+      const size = Size(300, 300), c = Offset(150, 150);
+      final closed = (await computeFill([loop(c, 60)], size, c, 0xFF112233, tex: 'fab-x', scale: 2))!;
+      expect(closed.tex, 'fab-x');
+      expect(closed.contains(const Offset(150, 100)), isTrue);
+      expect(closed.contains(const Offset(20, 20)), isFalse);
+      final open = (await computeFill([loop(c, 60, gap: .2)], size, c, 0xFF112233))!; // 12 unités d'ouverture
+      expect(open.contains(const Offset(150, 100)), isTrue);
+      expect(open.contains(const Offset(20, 20)), isFalse);
+      final wide = (await computeFill([loop(c, 60, gap: 2.5)], size, c, 0xFF112233))!; // vraiment ouvert : tout se remplit
+      expect(wide.contains(const Offset(20, 20)), isTrue);
+      final again = Fill.fromJson(closed.toJson());
+      expect((again.tex, again.scale), ('fab-x', 2));
+      // le motif s'affiche
+      final tex = await photo(40, 40, const Color(0xFFCC2222));
+      Tex.source = (id) => id == 'fab-x' ? tex : null;
+      Tex.of('fab-x');
+      for (var i = 0; i < 40 && Tex.of('fab-x') == null; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      final rec = ui.PictureRecorder();
+      paintFill(Canvas(rec), closed);
+      final im = await rec.endRecording().toImage(300, 300);
+      final px = (await im.toByteData())!.buffer.asUint8List();
+      final reds = [for (var i = 0; i < px.length; i += 4) if (px[i + 3] > 200 && px[i] > 180 && px[i + 1] < 80) i].length;
+      expect(reds, greaterThan(500));
+      Tex.source = null;
+    });
+  });
+
+  test('le miroir reflète un trait, et l’annuler enlève les deux', () async {
+    final store = Store();
+    await store.load();
+    final s = Stroke(color: 0xFF000000, width: 3, tool: 'calligraphie', angle: 30, pts: [100, 50, .5, 120, 60, .7]);
+    final m = mirrored(s, 300);
+    expect(m.pts, [500, 50, .5, 480, 60, .7]);
+    expect(m.angle, 150);
+    store.snapshotStroke('free:m', s, m);
+    store.ink('free:m').strokes.addAll([s, m]);
+    await store.undo();
+    expect(store.ink('free:m').strokes, isEmpty);
+    expect(store.mirrorAxis('free:m'), pageW / 2);
+    await store.touchGuide(Guide(page: 'free:m#sil', type: 'silhouette', motif: 'face', x: .4));
+    expect(store.mirrorAxis('free:m'), closeTo(240, .01));
+    await store.flush();
+  });
+
+  test('décliner : copie entière, ou six petits dans la page', () async {
+    final store = Store();
+    await store.load();
+    expect(store.notebooks.values.where((n) => n.kind == 'atelier').length, 1);
+    final p = await store.addFreePage(title: 'Trousse', paper: 'plain', nb: 'couture');
+    final key = 'free:${p.id}';
+    store.ink(key).strokes.add(loop(const Offset(300, 400), 200));
+    store.ink(key).fills.add(Fill(color: 1, runs: [400, 200, 300], tex: 'fab-a'));
+    await store.touchGuide(Guide(page: '$key#sil', type: 'silhouette', motif: 'dos'));
+    final c = await duplicatePage(store, p);
+    expect(store.ink('free:${c.id}').fills.single.tex, 'fab-a');
+    expect(store.guide('free:${c.id}#sil')!.motif, 'dos');
+    store.ink('free:${c.id}').strokes.first.pts[0] = 0;
+    expect(store.ink(key).strokes.first.pts[0], isNot(0));
+    final six = (await sheetOfSix(store, p, key))!;
+    final l = store.ink('free:${six.id}').strokes;
+    expect(l.length, 6);
+    expect((Offset.zero & const Size(pageW, pageH)).contains(strokesBounds(l).topLeft), isTrue);
+    expect((Offset.zero & const Size(pageW, pageH)).contains(strokesBounds(l).bottomRight), isTrue);
+    expect(store.nbPages('couture').length, 3);
+    await store.flush();
+  });
+
+  testWidgets('le carnet couture : bac, mélange, décalque, silhouettes et tissus', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1400, 1000));
+    final dir = Directory.systemTemp.createTempSync('bac');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), (_) async => dir.path);
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final store = Store();
+    await tester.runAsync(() async {
+      await store.load();
+      Tex.source = store.imageBytes;
+      Bac.it.items.clear();
+      await Bac.it.load();
+      for (final c in const [Color(0xFF99AA88), Color(0xFFCC8866), Color(0xFF6688AA)]) {
+        await Bac.it.add(await photo(300, 400, c));
+      }
+      // un partage venu d'une autre appli est rangé au retour
+      File('${dir.path}/bac_inbox/1_0.img').writeAsBytesSync(await photo(200, 200, const Color(0xFF333333)));
+      await Bac.it.sweep();
+      expect(Directory('${dir.path}/bac_inbox').listSync(), isEmpty);
+      final f = Fabric(name: 'Vichy', size: '50 × 50');
+      await store.addImage(encodeImage((await lighten(await photo(60, 60, const Color(0xFFBB6644)), 60)).$1), as: f.img);
+      await store.touchFabric(f);
+    });
+    await tester.pumpWidget(StoreScope(store: store, child: const CarnetApp()));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Bibliothèque').first);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.descendant(of: find.byType(Shelf), matching: find.text('Couture')));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(BacPage), findsOneWidget);
+    expect(find.byType(BacPic), findsNWidgets(4));
+    expect(Directory('${dir.path}/bac').listSync().length, 4); // rangées sur l'appareil
+    await tester.tap(find.text('Mélanger'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(BacPic), findsNWidgets(6));
+    // croquer : une page avec les deux photos et six cases
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Croquer'));
+      await Future<void>.delayed(const Duration(seconds: 1));
+    });
+    await tester.pump(const Duration(milliseconds: 300));
+    final mix = store.nbPages('couture').single;
+    expect(store.pageDecos('free:${mix.id}').length, 8);
+    // décalquer
+    await tester.tap(find.byTooltip('Utiliser'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byType(BacPic).first);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Détourer'), findsOneWidget);
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Décalquer'));
+      await Future<void>.delayed(const Duration(seconds: 1));
+    });
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(CouturePanel), findsOneWidget);
+    final traced = store.nbPages('couture').last;
+    expect(store.guide('free:${traced.id}')!.type, 'image');
+    expect(find.text('Rotation'), findsOneWidget);
+    // silhouette
+    await tester.tap(find.byTooltip('Silhouette'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Dos'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(store.guide('free:${traced.id}#sil')!.motif, 'dos');
+    await tester.tap(find.byTooltip('Calques'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Largeur'), findsOneWidget);
+    // tissu : le pot de peinture prend le tissu touché
+    await tester.tap(find.byTooltip('Tissus'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Vichy · 50 × 50'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(Desk.main!.tool, 'pot');
+    expect(Desk.main!.fabric, store.activeFabrics.single.id);
+    await tester.tap(find.byTooltip('Miroir'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(Desk.main!.mirror, isTrue);
+    // la page des tissus
+    await tester.tap(find.byTooltip('Utiliser'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Tissus').first);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(FabricPage), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
+    Bac.it.items.clear();
+    Tex.source = null;
+  });
+
+  testWidgets('les silhouettes se dessinent', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: Wrap(children: [for (final (k, _) in silhouettes) CustomPaint(size: const Size(120, 140), painter: SilhouettePainter(k, Pal.automne))])));
+    expect(tester.takeException(), isNull);
   });
 }

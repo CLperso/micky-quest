@@ -223,6 +223,10 @@ class _IndexSheetState extends State<_IndexSheet> {
         return niceDay(parseDay(p[1]));
       case 'jrn':
         return 'Journal · ${niceDay(parseDay(p[1]))}${p.length == 4 ? ' · double page ${p[2]}' : ''}';
+      case 'bac':
+        return 'Inspirations';
+      case 'fab':
+        return 'Tissus';
       case 'track':
       case 'flowers':
         return 'Suivis · ${p[1]}';

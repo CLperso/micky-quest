@@ -13,7 +13,7 @@ const _libTexts = [
   ('lib.title', 'Titre', 'Mes carnets'),
 ];
 
-const _kinds = {'agenda': 'agenda (jour, semaine, mois, futur)', 'journal': 'journal (une double page par jour)', 'pages': 'carnet de pages libres'};
+const _kinds = {'agenda': 'agenda (jour, semaine, mois, futur)', 'journal': 'journal (une double page par jour)', 'pages': 'carnet de pages libres', 'atelier': 'carnet de création (inspirations, pages, tissus)'};
 
 /// La page où vivent la déco et l'encre de la couverture d'un carnet.
 String coverKey(String nb) => nb == 'agenda' ? 'cover' : 'cover:$nb';
@@ -162,7 +162,7 @@ Future<Notebook?> newNotebook(BuildContext context, Store store) async {
     builder: (ctx) => SafeArea(
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         Padding(padding: const EdgeInsets.all(16), child: Text('Un nouveau carnet', style: titleFont(30, pal.ink))),
-        for (final e in _kinds.entries) ListTile(leading: Icon(e.key == 'agenda' ? Icons.event_note_rounded : (e.key == 'journal' ? Icons.lock_outline_rounded : Icons.auto_stories_rounded)), title: Text(e.value), onTap: () => Navigator.pop(ctx, e.key)),
+        for (final e in _kinds.entries) ListTile(leading: Icon(switch (e.key) { 'agenda' => Icons.event_note_rounded, 'journal' => Icons.lock_outline_rounded, 'atelier' => Icons.content_cut_rounded, _ => Icons.auto_stories_rounded }), title: Text(e.value), onTap: () => Navigator.pop(ctx, e.key)),
       ]),
     ),
   );
@@ -291,6 +291,19 @@ class NotebookDetail extends StatelessWidget {
                   },
                 ),
             ])),
+        if (n.kind == 'pages' || n.kind == 'atelier')
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text('Carnet de création : inspirations, silhouettes et tissus', style: body(13.5, pal.ink, w: FontWeight.w800)),
+              value: n.kind == 'atelier',
+              onChanged: (v) async {
+                n.kind = v ? 'atelier' : 'pages';
+                await store.touchNotebook(n);
+              },
+            ),
+          ),
         if (!base)
           Padding(
             padding: const EdgeInsets.only(top: 20),

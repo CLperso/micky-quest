@@ -30,6 +30,33 @@ else:
 
 m = re.sub(r'android:label="[^"]*"', 'android:label="Carnet Micky"', m, count=1)
 # moteur d'affichage Skia (plus stable qu'Impeller sur certains GPU Mali, dont les Galaxy Tab récentes)
+# « Partager › Mes inspirations » depuis Pinterest, la galerie, le navigateur… : l'image est rangée sans quitter l'appli d'où l'on partage
+share = """        <activity
+            android:name=".ShareActivity"
+            android:exported="true"
+            android:label="Mes inspirations"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
+        <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="subject_segment" />
+"""
+m = m.replace("</application>", share + "    </application>", 1)
 m = m.replace("</application>", '        <meta-data android:name="io.flutter.embedding.android.EnableImpeller" android:value="false" />\n    </application>', 1)
 manifest.write_text(m)
 
@@ -55,11 +82,94 @@ for main in (app / "src/main").rglob("MainActivity.*"):
             window.attributes = a
         }
     }
+
+    /** Détourage : isole le sujet d'une photo, sur l'appareil (ML Kit). */
+    override fun configureFlutterEngine(flutterEngine: io.flutter.embedding.engine.FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        io.flutter.plugin.common.MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "carnet/cut").setMethodCallHandler { call, result ->
+            val bytes = call.arguments as? ByteArray
+            val bmp = if (bytes == null) null else android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            if (call.method != "cut" || bmp == null) {
+                result.success(null)
+            } else {
+                val options = com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions.Builder().enableForegroundBitmap().build()
+                val seg = com.google.mlkit.vision.segmentation.subject.SubjectSegmentation.getClient(options)
+                seg.process(com.google.mlkit.vision.common.InputImage.fromBitmap(bmp, 0))
+                    .addOnSuccessListener { r ->
+                        val fg = r.foregroundBitmap
+                        kotlin.concurrent.thread {
+                            val out = java.io.ByteArrayOutputStream()
+                            fg?.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+                            runOnUiThread { result.success(if (fg == null) null else out.toByteArray()) }
+                            seg.close()
+                        }
+                    }
+                    .addOnFailureListener { e ->
+                        val wait = (e as? com.google.mlkit.common.MlKitException)?.errorCode == com.google.mlkit.common.MlKitException.UNAVAILABLE
+                        result.error(if (wait) "wait" else "cut", e.message, null)
+                        seg.close()
+                    }
+            }
+        }
+    }
 }
 """
         t, n = re.subn(r"class MainActivity\s*:\s*FlutterFragmentActivity\(\)\s*(\{\s*\})?", lambda _: body, t, count=1)
         if n != 1:
             raise SystemExit("MainActivity inattendue")
+        # le partage : une petite activité à part, sans lancer le carnet. Il rangera l'image à sa prochaine ouverture.
+        pkg = re.search(r"^package .*$", t, re.M)[0]
+        (main.parent / "ShareActivity.kt").write_text(pkg + """
+
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.widget.Toast
+import java.io.File
+
+class ShareActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val i = intent
+        @Suppress("DEPRECATION")
+        val uris: List<Uri> = when (i.action) {
+            Intent.ACTION_SEND_MULTIPLE -> i.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM) ?: arrayListOf()
+            else -> listOfNotNull(i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
+        }
+        val text = i.getStringExtra(Intent.EXTRA_TEXT) ?: ""
+        kotlin.concurrent.thread {
+            var n = 0
+            try {
+                val dir = File(filesDir, "bac_inbox")
+                dir.mkdirs()
+                val t = System.currentTimeMillis()
+                for ((k, u) in uris.withIndex()) {
+                    try {
+                        val part = File(dir, "${t}_$k.part")
+                        contentResolver.openInputStream(u)?.use { a -> part.outputStream().use { b -> a.copyTo(b) } }
+                        if (part.length() > 0 && part.renameTo(File(dir, "${t}_$k.img"))) n++
+                    } catch (e: Exception) {
+                        android.util.Log.w("Carnet", "partage", e)
+                    }
+                }
+                if (n == 0 && text.contains("http")) {
+                    val part = File(dir, "${t}_l.part")
+                    part.writeText(text)
+                    if (part.renameTo(File(dir, "${t}_l.url"))) n++
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("Carnet", "partage", e)
+            }
+            runOnUiThread {
+                val msg = if (n == 0) "Rien à ajouter ici" else if (n == 1) "Ajouté à tes inspirations" else "$n images ajoutées à tes inspirations"
+                Toast.makeText(applicationContext, msg, Toast.LENGTH_SHORT).show()
+                finish()
+            }
+        }
+    }
+}
+""")
     main.write_text(t)
     print(t)
 
@@ -90,7 +200,7 @@ if gradle.exists():
     g = g.replace("signingConfig = signingConfigs.stable", "signingConfig = signingConfigs.stable\n            minifyEnabled false\n            shrinkResources false", 1)
     if "signingConfigs.stable" not in g.split("signingConfigs {")[-1]:
         raise SystemExit("signature non configurée")
-    g += "\ndependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'\n}\n"
+    g += "\ndependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'\n    implementation 'com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1'\n}\n"
     gradle.write_text(g)
 elif kts.exists():
     g = kts.read_text()
@@ -110,7 +220,7 @@ elif kts.exists():
     buildTypes {'''
     g = re.sub(r"\n\s*buildTypes\s*\{", "\n" + signing, g, count=1)
     g = re.sub(r'signingConfig\s*=\s*signingConfigs\.getByName\("debug"\)', 'signingConfig = signingConfigs.getByName("stable")', g)
-    g += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
+    g += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n    implementation("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")\n}\n'
     kts.write_text(g)
 else:
     raise SystemExit("build.gradle introuvable")
