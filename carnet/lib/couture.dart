@@ -77,7 +77,7 @@ Future<FreePage?> sheetOfSix(Store store, FreePage p, String page) async {
   for (var i = 0; i < cols * rows; i++) {
     final c = Offset(m + cw * (i % cols + .5), m + ch * (i ~/ cols + .5));
     for (final s in src) {
-      out.add(Stroke(color: s.color, width: max(.9, s.width * max(k, .55)), tool: s.tool, angle: s.angle, pts: [
+      out.add(Stroke(color: s.color, width: s.soft ? s.width * k : max(.9, s.width * max(k, .55)), tool: s.tool, angle: s.angle, pts: [
         for (var j = 0; j < s.pts.length; j++)
           switch (j % 3) { 0 => c.dx + (s.pts[j] - b.center.dx) * k, 1 => c.dy + (s.pts[j] - b.center.dy) * k, _ => s.pts[j] },
       ]));
@@ -965,7 +965,9 @@ class FabricDrawer extends StatefulWidget {
 }
 
 class _FabricDrawerState extends State<FabricDrawer> {
-  static String part = 'tex'; // réglage ouvert
+  static String part = 'col'; // réglage ouvert
+  static int ink = 0; // encre du motif qu'on colore
+  static String family = 'Fleuris'; // tissus montrés
 
   @override
   Widget build(BuildContext context) {
@@ -1014,6 +1016,36 @@ class _FabricDrawerState extends State<FabricDrawer> {
         ]);
       }
 
+      Widget layer(Fill f, int i, int n) {
+        final on = desk.poured.any((x) => identical(x, f));
+        final k = Cloth.of(f.tex);
+        final name = f.tex.isEmpty ? 'Couleur' : [textureName(k.base), patternName(k.pat)].where((t) => t.isNotEmpty).join(' · ');
+        Widget b(IconData i, String tip, VoidCallback? f) => IconButton(
+            tooltip: tip, visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: const BoxConstraints(minWidth: 34, minHeight: 38), onPressed: f, icon: Icon(i, size: 20, color: f == null ? pal.line : pal.ink));
+        return pad(Container(
+          margin: const EdgeInsets.only(bottom: 6),
+          decoration: BoxDecoration(color: on ? pal.tint.withValues(alpha: .6) : pal.paper, borderRadius: BorderRadius.circular(12), border: Border.all(color: on ? pal.acc : pal.line)),
+          child: Row(children: [
+            Expanded(
+              child: InkWell(
+                onTap: () => desk.take(store, f),
+                child: Row(children: [
+                  Padding(
+                    padding: const EdgeInsets.all(5),
+                    child: FabricSwatch(Fabric(id: '-', tex: f.tex.isEmpty ? Cloth(base: 'uni', color: f.color).id : f.tex, color: f.color, scale: f.scale * .7, mod: 1, order: 0), width: 54, height: 38),
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(child: Text(name, maxLines: 2, overflow: TextOverflow.ellipsis, style: body(12.5, pal.ink, w: FontWeight.w800))),
+                ]),
+              ),
+            ),
+            b(Icons.keyboard_arrow_up_rounded, 'Monter', i == 0 ? null : () => desk.moveLayer(store, f, 1)),
+            b(Icons.keyboard_arrow_down_rounded, 'Descendre', i == n - 1 ? null : () => desk.moveLayer(store, f, -1)),
+            b(Icons.close_rounded, 'Enlever la couche', () => desk.dropLayer(store, f)),
+          ]),
+        ));
+      }
+
       Widget thumb(String name, Cloth k, bool on, VoidCallback f, {double scale = .62}) => GestureDetector(
             onTap: f,
             child: SizedBox(
@@ -1035,7 +1067,9 @@ class _FabricDrawerState extends State<FabricDrawer> {
               itemBuilder: (_, i) => Column(children: [l[i * 2], const SizedBox(height: 4), if (i * 2 + 1 < l.length) l[i * 2 + 1]]),
             ),
           );
-      final tabs = [('tex', 'Texture'), ('col', 'Couleur'), ('pat', 'Motif'), ('voile', 'Transparence')];
+      final tabs = [('col', 'Couleur'), ('pat', 'Motif'), ('tex', 'Texture'), ('couches', 'Couches')];
+      final inks = patternInks[c.pat] ?? const <String>[];
+      final at = ink < inks.length ? ink : 0;
       final mine = c.photo ? c.base : '';
       return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
         pad(Row(children: [
@@ -1043,15 +1077,33 @@ class _FabricDrawerState extends State<FabricDrawer> {
           const SizedBox(width: 8),
           OutlinedButton(
             onPressed: () async {
-              final f = Fabric(name: look.name, tex: look.look, color: look.color, scale: look.scale);
+              final f = Fabric(name: look.name.isEmpty ? [textureName(c.base), patternName(c.pat)].where((t) => t.isNotEmpty).join(' · ') : look.name, tex: look.look, color: look.color, scale: look.scale);
               await store.touchFabric(f);
-              desk.pour(f);
+              if (mounted) setState(() => family = 'À moi');
               if (context.mounted) _say(context, 'Gardé dans mes tissus.');
             },
             child: const Text('Garder'),
           ),
         ])),
-        const SizedBox(height: 8),
+        const SizedBox(height: 6),
+        pad(Row(children: [
+          for (final (v, i, n) in const [(false, Icons.format_color_fill_rounded, 'Remplacer'), (true, Icons.library_add_outlined, 'Par-dessus')])
+            Expanded(
+              child: Padding(
+                padding: EdgeInsets.only(left: v ? 6 : 0),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () => desk.setOver(v),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(vertical: 7),
+                    decoration: BoxDecoration(color: desk.over == v ? pal.tint : pal.paper, borderRadius: BorderRadius.circular(10), border: Border.all(color: desk.over == v ? pal.acc : pal.line)),
+                    child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [Icon(i, size: 17, color: pal.ink), const SizedBox(width: 6), Text(n, style: body(12.5, pal.ink, w: FontWeight.w800))]),
+                  ),
+                ),
+              ),
+            ),
+        ])),
+        const SizedBox(height: 6),
         pad(FittedBox(
           fit: BoxFit.scaleDown,
           child: Row(children: [
@@ -1069,22 +1121,45 @@ class _FabricDrawerState extends State<FabricDrawer> {
         )),
         const SizedBox(height: 8),
         ...switch (part) {
-          'col' => [pad(dots(c.color, (d) => set((k) => k.color = d), none: c.photo)), const SizedBox(height: 10)],
+          'col' => [
+              pad(dots(c.color, (d) => set((k) => k.color = d), none: c.photo)),
+              slide('Transparence', 1 - c.opacity, 0, .9, (v, d) => set((k) => k.opacity = 1 - v, done: d)),
+            ],
+          'couches' => [
+              if (desk.layers(store).isEmpty) pad(Padding(padding: const EdgeInsets.only(bottom: 10), child: Text('Remplis une forme, ou touche « Retoucher » puis une forme déjà remplie.', style: body(13, pal.soft)))),
+              for (final (i, f) in desk.layers(store).reversed.indexed) layer(f, i, desk.layers(store).length),
+              const SizedBox(height: 6),
+            ],
           'pat' => [
               rows([
                 thumb('Uni', c.copy()..pat = '', c.pat.isEmpty, () => set((k) => k.pat = '')),
-                for (final (k, n) in patterns) thumb(n, c.copy()..pat = k..patScale = .7, c.pat == k, () => set((x) => x.pat = k), scale: .5),
+                for (final (k, n, _) in patterns) thumb(n, c.copy()..pat = k..patScale = .7, c.pat == k, () => set((x) => x.pat = k), scale: .5),
               ]),
               if (c.pat.isNotEmpty) ...[
                 slide('Taille', c.patScale, .25, 2.5, (v, d) => set((k) => k.patScale = v, done: d)),
-                pad(dots(c.patColor, (d) => set((k) => k.patColor = d))),
+                if (inks.length > 1)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: pad(Wrap(spacing: 6, runSpacing: 6, children: [
+                      for (final (i, n) in inks.indexed)
+                        InkWell(
+                          borderRadius: BorderRadius.circular(999),
+                          onTap: () => setState(() => ink = i),
+                          child: Container(
+                            padding: const EdgeInsets.fromLTRB(6, 5, 11, 5),
+                            decoration: BoxDecoration(color: at == i ? pal.tint : pal.paper, borderRadius: BorderRadius.circular(999), border: Border.all(color: at == i ? pal.acc : pal.line)),
+                            child: Row(mainAxisSize: MainAxisSize.min, children: [
+                              Container(width: 16, height: 16, decoration: BoxDecoration(color: Color([c.patColor, c.leaf, c.heart][i]), shape: BoxShape.circle, border: Border.all(color: pal.line))),
+                              const SizedBox(width: 6),
+                              Text(n, style: body(12, pal.ink, w: FontWeight.w800)),
+                            ]),
+                          ),
+                        ),
+                    ])),
+                  ),
+                pad(dots([c.patColor, c.leaf, c.heart][at], (d) => set((k) => switch (at) { 0 => k.patColor = d, 1 => k.leaf = d, _ => k.heart = d }))),
                 const SizedBox(height: 10),
               ],
-            ],
-          'voile' => [
-              slide('Transparence', 1 - c.opacity, 0, .9, (v, d) => set((k) => k.opacity = 1 - v, done: d)),
-              pad(Text('Un tissu transparent se pose par-dessus celui qui est déjà là.', style: body(12.5, pal.soft))),
-              const SizedBox(height: 10),
             ],
           _ => [
               rows([
@@ -1164,39 +1239,55 @@ class _FabricDrawerState extends State<FabricDrawer> {
       }
     }
 
+    final families = SizedBox(
+      height: 46,
+      child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.fromLTRB(12, 6, 12, 4), children: [
+        for (final n in [for (final g in readyGroups) g.$1, 'À moi'])
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 3),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(999),
+              onTap: () => setState(() => family = n),
+              child: Container(
+                alignment: Alignment.center,
+                padding: const EdgeInsets.symmetric(horizontal: 13),
+                decoration: BoxDecoration(color: family == n ? pal.acc : pal.paper, borderRadius: BorderRadius.circular(999), border: Border.all(color: family == n ? pal.acc : pal.line)),
+                child: Text(n, style: body(12.5, family == n ? Colors.white : pal.ink, w: FontWeight.w800)),
+              ),
+            ),
+          ),
+      ]),
+    );
     final list = SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(14, 4, 14, 18),
+      key: ValueKey(family),
+      padding: const EdgeInsets.fromLTRB(14, 6, 14, 18),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (look == null) Padding(padding: const EdgeInsets.only(bottom: 10), child: Text('Touche un tissu, puis une forme fermée de ton dessin.', style: body(13, pal.soft))),
-        Label('prêts à l’emploi', pal.soft),
-        const SizedBox(height: 6),
         Wrap(spacing: 9, runSpacing: 10, children: [
+          if (family == 'À moi') ...[
+            if (!kIsWeb) button(Icons.photo_camera_outlined, 'Photographier', false, () => shoot(ImageSource.camera)),
+            button(Icons.photo_library_outlined, 'Galerie', false, () => shoot(ImageSource.gallery)),
+            for (final f in store.activeFabrics) tile(f, onLong: () => editFabric(context, f)),
+          ] else
+            for (final f in readyGroups.firstWhere((g) => g.$1 == family, orElse: () => readyGroups.first).$2) tile(f),
           button(Icons.format_color_reset_outlined, 'Vider la forme', desk.fabric == 'none', () => desk.pour(null)),
-          for (final f in readyFabrics) tile(f),
-        ]),
-        const SizedBox(height: 14),
-        Label('mes tissus', pal.soft),
-        const SizedBox(height: 6),
-        Wrap(spacing: 9, runSpacing: 10, children: [
-          if (!kIsWeb) button(Icons.photo_camera_outlined, 'Photographier', false, () => shoot(ImageSource.camera)),
-          button(Icons.photo_library_outlined, 'Galerie', false, () => shoot(ImageSource.gallery)),
-          for (final f in store.activeFabrics) tile(f, onLong: () => editFabric(context, f)),
         ]),
       ]),
     );
-    if (look == null) return SizedBox(width: double.infinity, child: list);
+    final choice = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [families, Expanded(child: SizedBox(width: double.infinity, child: list))]);
+    if (look == null) return choice;
     return LayoutBuilder(builder: (context, b) {
       if (b.maxWidth > 560) {
         // tiroir du bas : les réglages à gauche, les tissus à droite
         return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(child: SingleChildScrollView(child: editor())),
-          Expanded(child: list),
+          Expanded(child: choice),
         ]);
       }
       return Column(children: [
-        ConstrainedBox(constraints: BoxConstraints(maxHeight: b.maxHeight * .72), child: SingleChildScrollView(child: editor())),
+        ConstrainedBox(constraints: BoxConstraints(maxHeight: b.maxHeight * .68), child: SingleChildScrollView(child: editor())),
         Divider(height: 1, color: pal.line),
-        Expanded(child: list),
+        Expanded(child: choice),
       ]);
     });
   }

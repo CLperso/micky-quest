@@ -583,10 +583,10 @@ void main() {
     expect(Cloth.of('fab-x').plainPhoto, isTrue);
     expect(Fabric.fromJson(Fabric(tex: c.id).toJson()).look, c.id);
     expect(Notebook.fromJson(Notebook(title: 'x', board: 'a/b').toJson()).board, 'a/b');
-    for (final (k, _) in textures) {
+    for (final (k, _) in textures.skip(1)) {
       expect(File('assets/tissus/$k.webp').existsSync(), isTrue, reason: k);
     }
-    for (final (k, _) in patterns) {
+    for (final (k, _, _) in patterns) {
       expect(File('assets/tissus/m_$k.webp').existsSync(), isTrue, reason: k);
     }
     for (final f in readyFabrics) {
@@ -611,6 +611,25 @@ void main() {
       desk.pour(readyFabrics.firstWhere((f) => f.id == 'std-tulle'));
       await pourAt(store, desk, 'free:z', at);
       expect(fills.length, 2); // le tulle se pose par-dessus
+      await pourAt(store, desk, 'free:z', at);
+      expect(fills.length, 2); // le même tissu au même endroit : on le reprend, sans l'empiler
+      // les couches : choisir celle du dessous, la recolorer, la monter, l'enlever
+      expect(desk.layers(store).length, 2);
+      desk.take(store, fills.first);
+      desk.retouch(store, (f) => f.tex = (Cloth.of(f.look).copy()..color = 0xFF112233).id);
+      expect((Cloth.of(fills.first.tex).color, Cloth.of(fills.last.tex).base), (0xFF112233, 'tulle'));
+      await desk.moveLayer(store, fills.first, 1);
+      expect([for (final f in fills) Cloth.of(f.tex).base], ['tulle', 'lin']);
+      await desk.dropLayer(store, fills.last);
+      expect(Cloth.of(fills.single.tex).base, 'tulle');
+      expect(desk.pick(store, 'free:z', at), isTrue);
+      expect(Cloth.of(desk.look!.look).base, 'tulle');
+      expect(desk.pick(store, 'free:z', const Offset(5, 5)), isFalse);
+      desk
+        ..pour(readyFabrics.firstWhere((f) => f.id == 'std-roses'))
+        ..setOver(true);
+      await pourAt(store, desk, 'free:z', at);
+      expect(fills.length, 2); // « Par-dessus » vaut pour n'importe quel tissu
       desk.pour(readyFabrics.firstWhere((f) => f.id == 'std-cuir'));
       await pourAt(store, desk, 'free:z', at);
       expect(fills.length, 1);
@@ -618,6 +637,34 @@ void main() {
       await pourAt(store, desk, 'free:z', at);
       expect(fills, isEmpty);
       await store.flush();
+    });
+  });
+
+  testWidgets('le flou adoucit un trait, l’estompe l’étire', (tester) async {
+    await tester.runAsync(() async {
+      Future<int> alpha(String? tool, Offset at) async {
+        final ink = [
+          Stroke(color: 0xFF000000, width: 6, tool: 'gel', pts: [for (var x = 40.0; x <= 160; x += 5) ...[x, 100, .5]]),
+          if (tool != null) Stroke(color: 0, width: 40, tool: tool, angle: 90, pts: [for (var y = 90.0; y <= 140; y += 4) ...[100, y, .5]]),
+        ];
+        final rec = ui.PictureRecorder();
+        InkPainter(ink, null, 0, ratio: 1).paint(Canvas(rec), const Size(200, 200));
+        final im = await rec.endRecording().toImage(200, 200);
+        final px = (await im.toByteData())!.buffer.asUint8List();
+        return px[(at.dy.round() * 200 + at.dx.round()) * 4 + 3];
+      }
+
+      const on = Offset(100, 100), below = Offset(100, 116), far = Offset(50, 100);
+      expect(await alpha(null, on), greaterThan(240));
+      expect(await alpha(null, below), 0);
+      for (final t in ['flou', 'estompe']) {
+        expect(await alpha(t, on), lessThan(200), reason: t);
+        expect(await alpha(t, below), greaterThan(4), reason: t);
+        expect(await alpha(t, far), greaterThan(240), reason: t); // le reste du trait ne bouge pas
+      }
+      // il ne sert pas de mur au pot de peinture
+      final f = await computeFill([loop(const Offset(150, 150), 60), Stroke(color: 0, width: 40, tool: 'flou', pts: [100, 150, .5, 200, 150, .5])], const Size(300, 300), const Offset(150, 100), 1);
+      expect(f!.contains(const Offset(150, 200)), isTrue);
     });
   });
 
@@ -709,15 +756,21 @@ void main() {
     // tissus : le pot de peinture prend le tissu touché, et ses réglages s'ouvrent
     await tester.tap(find.byTooltip('Tissus'));
     await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Matières'));
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.text('Lin naturel'));
     await tester.pump(const Duration(milliseconds: 300));
     expect((Desk.main!.tool, Desk.main!.fabric), ('pot', 'std-lin'));
     await tester.tap(find.text('Motif'));
     await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.text('Pois').first);
+    await tester.tap(find.text('Roses').first);
     await tester.pump(const Duration(milliseconds: 300));
-    expect(Cloth.of(Desk.main!.look!.look).pat, 'pois');
-    await tester.tap(find.text('Transparence').first);
+    expect(Cloth.of(Desk.main!.look!.look).pat, 'roses');
+    await tester.tap(find.text('Feuilles'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Texture'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Couches'));
     await tester.pump(const Duration(milliseconds: 300));
     final before = store.activeFabrics.length;
     await tester.tap(find.text('Garder'));

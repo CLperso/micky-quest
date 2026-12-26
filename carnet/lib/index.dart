@@ -458,7 +458,7 @@ Future<List<(String, String)>?> readPage(Store store, String page) async {
     store.inkText.remove(page);
     return [];
   }
-  final lines = groupLines(ink.strokes.where((s) => !s.hl && s.pts.length >= 3).toList(), gap: 20);
+  final lines = groupLines(ink.strokes.where((s) => !s.hl && !s.soft && s.pts.length >= 3).toList(), gap: 20);
   final signs = <String>[];
   final rest = <List<Stroke>>[];
   for (final l in lines) {

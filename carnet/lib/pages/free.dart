@@ -36,7 +36,7 @@ class PageMini extends StatelessWidget {
                 for (final d in store.pageDecos(page))
                   Positioned(left: d.x - d.w / 2, top: d.y - d.h / 2, width: d.w, height: d.h, child: Transform.rotate(angle: d.rot, child: renderDeco(d, store))),
                 Positioned.fill(child: GuideLayer(page: '$page#sil')),
-                if (ink != null) Positioned.fill(child: CustomPaint(painter: InkPainter(ink.strokes, null, 0, fills: ink.fills, dark: pal.dark))),
+                if (ink != null) Positioned.fill(child: CustomPaint(painter: InkPainter(ink.strokes, null, 0, fills: ink.fills, dark: pal.dark, ratio: .5))),
               ]),
             ),
           ),
