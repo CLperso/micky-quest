@@ -1043,7 +1043,7 @@ Future<String?> pickPage(BuildContext context, String nb) {
                 child: Icon(Icons.add_rounded, color: pal.acc, size: 34),
               ),
             ),
-            for (final p in store.nbPages(nb).reversed) GestureDetector(onTap: () => Navigator.pop(ctx, p.id), child: SizedBox(width: 90, height: 129, child: PageMini('free:${p.id}'))),
+            for (final p in store.nbPages(nb).reversed) GestureDetector(onTap: () => Navigator.pop(ctx, p.id), child: Container(width: 90, height: 129, foregroundDecoration: BoxDecoration(border: Border.all(color: pal.line, width: 1.5), borderRadius: BorderRadius.circular(6)), child: ClipRRect(borderRadius: BorderRadius.circular(6), child: PageMini('free:${p.id}')))),
           ]),
         ),
       ),
