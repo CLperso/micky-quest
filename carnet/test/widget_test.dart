@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -22,6 +23,7 @@ import 'package:carnet_micky/pages/shelf.dart';
 import 'package:carnet_micky/store.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -526,11 +528,15 @@ void main() {
 
   testWidgets('le carnet couture : bac, mélange, décalque, silhouettes et tissus', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1400, 1000));
+    final dir = Directory.systemTemp.createTempSync('bac');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), (_) async => dir.path);
+    addTearDown(() => dir.deleteSync(recursive: true));
     final store = Store();
     await tester.runAsync(() async {
       await store.load();
       Tex.source = store.imageBytes;
       Bac.it.items.clear();
+      await Bac.it.load();
       for (final c in const [Color(0xFF99AA88), Color(0xFFCC8866), Color(0xFF6688AA)]) {
         await Bac.it.add(await photo(300, 400, c));
       }
@@ -546,9 +552,18 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.byType(BacPage), findsOneWidget);
     expect(find.byType(BacPic), findsNWidgets(3));
+    expect(Directory('${dir.path}/bac').listSync().length, 3); // rangées sur l'appareil
+    // un partage venu d'une autre appli est rangé au retour
+    await tester.runAsync(() async {
+      File('${dir.path}/bac_inbox/1_0.img').writeAsBytesSync(await photo(200, 200, const Color(0xFF333333)));
+      await Bac.it.sweep();
+    });
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byType(BacPic), findsNWidgets(4));
+    expect(Directory('${dir.path}/bac_inbox').listSync(), isEmpty);
     await tester.tap(find.text('Mélanger'));
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.byType(BacPic), findsNWidgets(5));
+    expect(find.byType(BacPic), findsNWidgets(6));
     // croquer : une page avec les deux photos et six cases
     await tester.runAsync(() async {
       await tester.tap(find.text('Croquer'));

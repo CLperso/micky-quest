@@ -939,10 +939,10 @@ class _SilPanel extends StatelessWidget {
               type: 'silhouette',
               motif: k,
               opacity: .9,
-              size: keep ? cur!.size : (k == 'buste' ? 640 : k == 'micky' ? 520 : 770),
-              spacing: keep ? cur!.spacing : 1,
-              x: keep ? cur!.x : .5,
-              y: keep ? cur!.y : .5));
+              size: keep ? cur.size : (k == 'buste' ? 640 : k == 'micky' ? 520 : 770),
+              spacing: keep ? cur.spacing : 1,
+              x: keep ? cur.x : .5,
+              y: keep ? cur.y : .5));
         }),
       for (final id in mine)
         tile('À moi', Image.memory(store.imageBytes(id)!, fit: BoxFit.contain), cur?.img == id, () => set(pic(id)), onLong: () async {
