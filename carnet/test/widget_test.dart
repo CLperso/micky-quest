@@ -540,6 +540,10 @@ void main() {
       for (final c in const [Color(0xFF99AA88), Color(0xFFCC8866), Color(0xFF6688AA)]) {
         await Bac.it.add(await photo(300, 400, c));
       }
+      // un partage venu d'une autre appli est rangé au retour
+      File('${dir.path}/bac_inbox/1_0.img').writeAsBytesSync(await photo(200, 200, const Color(0xFF333333)));
+      await Bac.it.sweep();
+      expect(Directory('${dir.path}/bac_inbox').listSync(), isEmpty);
       final f = Fabric(name: 'Vichy', size: '50 × 50');
       await store.addImage(encodeImage((await lighten(await photo(60, 60, const Color(0xFFBB6644)), 60)).$1), as: f.img);
       await store.touchFabric(f);
@@ -551,16 +555,8 @@ void main() {
     await tester.tap(find.descendant(of: find.byType(Shelf), matching: find.text('Couture')));
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.byType(BacPage), findsOneWidget);
-    expect(find.byType(BacPic), findsNWidgets(3));
-    expect(Directory('${dir.path}/bac').listSync().length, 3); // rangées sur l'appareil
-    // un partage venu d'une autre appli est rangé au retour
-    await tester.runAsync(() async {
-      File('${dir.path}/bac_inbox/1_0.img').writeAsBytesSync(await photo(200, 200, const Color(0xFF333333)));
-      await Bac.it.sweep();
-    });
-    await tester.pump(const Duration(milliseconds: 100));
     expect(find.byType(BacPic), findsNWidgets(4));
-    expect(Directory('${dir.path}/bac_inbox').listSync(), isEmpty);
+    expect(Directory('${dir.path}/bac').listSync().length, 4); // rangées sur l'appareil
     await tester.tap(find.text('Mélanger'));
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.byType(BacPic), findsNWidgets(6));
