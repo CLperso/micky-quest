@@ -622,7 +622,10 @@ void main() {
   });
 
   testWidgets('le carnet couture : les pages, et les tiroirs à côté', (tester) async {
-    await tester.binding.setSurfaceSize(const Size(1400, 1000));
+    tester.view
+      ..physicalSize = const Size(1400, 1000)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     final dir = Directory.systemTemp.createTempSync('bac');
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), (_) async => dir.path);
     addTearDown(() => dir.deleteSync(recursive: true));
@@ -732,13 +735,13 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(tester.takeException(), isNull);
     // en portrait : une page à la fois, le tiroir dessous
-    await tester.binding.setSurfaceSize(const Size(800, 1240));
+    tester.view.physicalSize = const Size(800, 1240);
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.byType(FabricDrawer), findsOneWidget);
     await tester.tap(find.byTooltip('Inspirations'));
     await tester.pump(const Duration(milliseconds: 400));
     expect(tester.takeException(), isNull);
-    await tester.binding.setSurfaceSize(const Size(1400, 1000));
+    tester.view.physicalSize = const Size(1400, 1000);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 1));
     Bac.it.items.clear();
