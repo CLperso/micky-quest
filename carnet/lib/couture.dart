@@ -11,10 +11,11 @@ import 'canvas.dart';
 import 'guides.dart';
 import 'ink.dart';
 import 'model.dart';
-import 'pages/free.dart' show PageMini;
+import 'pages/free.dart' show PageMini, pageMenu;
 import 'silhouettes.dart';
 import 'store.dart';
 import 'theme.dart';
+import 'tissus.dart';
 import 'widgets.dart';
 
 // ================================================================ actions
@@ -89,34 +90,6 @@ Future<FreePage?> sheetOfSix(Store store, FreePage p, String page) async {
   return n;
 }
 
-/// Une page de croquis : les deux photos tirées, et six cases pour les idées.
-Future<FreePage> mixPage(Store store, String nb, BacItem a, BacItem b, Pal pal) async {
-  final p = await store.addFreePage(title: 'Mélange', paper: 'plain', nb: nb);
-  final key = 'free:${p.id}';
-  var z = 1;
-  void put(Deco d) {
-    d.z = z++;
-    store.decos[d.id] = d;
-  }
-
-  for (final (i, it) in [a, b].indexed) {
-    final (w, h) = _fit(it, 196);
-    put(Deco(page: key, type: 'image', x: i == 0 ? 176 : 424, y: 146, w: w, h: h, style: {'img': await keepImage(store, it), 'shape': 'plain'}));
-  }
-  for (final r in mixBoxes) {
-    put(Deco(page: key, type: 'frame', x: r.center.dx, y: r.center.dy, w: r.width, h: r.height, style: {'pattern': 'thin', 'color': Color.lerp(pal.line, pal.soft, .35)!.toARGB32()}));
-  }
-  await store.commit();
-  return p;
-}
-
-final mixBoxes = [
-  for (var r = 0; r < 2; r++)
-    for (var c = 0; c < 3; c++) Rect.fromLTWH(36 + c * 180, 322 + r * 258, 168, 244),
-];
-
-(double, double) _fit(BacItem i, double side) => i.ratio >= 1 ? (side, side / i.ratio) : (side * i.ratio, side);
-
 /// Une photo devient un tissu de la tissuthèque.
 Future<Fabric?> fabricFrom(BuildContext context, Store store, Uint8List raw) async {
   final sq = await Navigator.of(context).push<Uint8List>(MaterialPageRoute(builder: (_) => StoreScope(store: store, child: _SquareCrop(raw))));
@@ -139,16 +112,33 @@ void _say(BuildContext context, String t) => ScaffoldMessenger.maybeOf(context)
 
 // ================================================================ le bac
 
-/// La page « Inspirations » : mes photos, telles quelles, côte à côte.
-class BacPage extends StatefulWidget {
-  final Future<void> Function(BacItem) onTrace, onPaste;
-  final ValueChanged<Fabric> onFabric;
-  const BacPage({super.key, required this.onTrace, required this.onPaste, required this.onFabric});
+/// Quelque chose qu'on tire du tiroir pour le lâcher sur la page.
+class _Pull extends StatelessWidget {
+  final Widget child, ghost;
+  final ValueChanged<Offset> onDrop;
+  const _Pull({required this.child, required this.ghost, required this.onDrop});
   @override
-  State<BacPage> createState() => _BacPageState();
+  Widget build(BuildContext context) {
+    final lifted = FractionalTranslation(translation: const Offset(-.5, -.5), child: Material(color: Colors.transparent, child: Opacity(opacity: .85, child: ghost)));
+    void end(DraggableDetails d) => onDrop(d.offset);
+    // tiroir à droite : on tire vers la page. Tiroir en bas : on appuie un instant, puis on tire.
+    return MediaQuery.sizeOf(context).width >= 900
+        ? Draggable<int>(affinity: Axis.horizontal, dragAnchorStrategy: pointerDragAnchorStrategy, feedback: lifted, onDragEnd: end, child: child)
+        : LongPressDraggable<int>(delay: const Duration(milliseconds: 280), dragAnchorStrategy: pointerDragAnchorStrategy, feedback: lifted, onDragEnd: end, child: child);
+  }
 }
 
-class _BacPageState extends State<BacPage> {
+/// Le tiroir « Inspirations » : mes photos et mon tableau Pinterest, à côté de la page.
+class PhotoDrawer extends StatefulWidget {
+  final Future<void> Function(BacItem) onTrace;
+  final Future<void> Function(BacItem, {(String, Offset)? at}) onPaste;
+  final String nb;
+  const PhotoDrawer({super.key, required this.nb, required this.onTrace, required this.onPaste});
+  @override
+  State<PhotoDrawer> createState() => _PhotoDrawerState();
+}
+
+class _PhotoDrawerState extends State<PhotoDrawer> {
   String _sel = '';
   final bac = Bac.it;
 
@@ -157,6 +147,8 @@ class _BacPageState extends State<BacPage> {
     super.initState();
     bac.addListener(_changed);
     bac.load();
+    final b = StoreScope.read(context).notebooks[widget.nb]?.board ?? '';
+    bac.syncBoards([b], every: 1);
   }
 
   @override
@@ -217,98 +209,197 @@ class _BacPageState extends State<BacPage> {
     final store = StoreScope.of(context);
     final pal = palOf(context);
     final sel = bac.byId(_sel);
-    // deux colonnes : chaque photo va dans la moins longue
-    final cols = [<BacItem>[], <BacItem>[]];
-    final len = [0.0, 0.0];
-    for (final i in bac.items) {
-      final c = len[0] <= len[1] ? 0 : 1;
-      cols[c].add(i);
-      len[c] += 1 / i.ratio + .03;
-    }
-    Widget add(IconData icon, String tip, VoidCallback f) => IconButton(tooltip: tip, onPressed: f, icon: Icon(icon, color: pal.acc, size: 26));
+    final nb = store.notebooks[widget.nb];
+    final board = nb?.board ?? '';
+    Widget add(IconData icon, String tip, VoidCallback f) => IconButton(tooltip: tip, visualDensity: VisualDensity.compact, onPressed: f, icon: Icon(icon, color: pal.acc, size: 25));
     Widget act(IconData icon, String name, VoidCallback f) => InkWell(
-          borderRadius: BorderRadius.circular(999),
+          borderRadius: BorderRadius.circular(12),
           onTap: f,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(icon, size: 20, color: pal.ink), const SizedBox(width: 6), Text(name, style: body(13.5, pal.ink, w: FontWeight.w800))]),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [Icon(icon, size: 21, color: pal.ink), Text(name, style: body(11, pal.ink, w: FontWeight.w800))]),
           ),
         );
-    return Stack(children: [
-      Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          add(Icons.add_photo_alternate_outlined, 'Ajouter des photos', () => _addMany(() async => [for (final f in await ImagePicker().pickMultiImage(maxWidth: 2000, maxHeight: 2000, imageQuality: 92)) await f.readAsBytes()])),
+    Widget photo(BacItem i) => _Pull(
+          ghost: SizedBox(width: _fit(i, 150).$1, height: _fit(i, 150).$2, child: BacPic(i)),
+          onDrop: (o) {
+            final at = pageAt(o);
+            if (at != null) widget.onPaste(i, at: at);
+          },
+          child: GestureDetector(
+            onTap: () => setState(() => _sel = _sel == i.id ? '' : i.id),
+            child: Container(
+              foregroundDecoration: i.id == _sel ? BoxDecoration(border: Border.all(color: pal.acc, width: 3), borderRadius: BorderRadius.circular(3)) : null,
+              child: ClipRRect(borderRadius: BorderRadius.circular(3), child: AspectRatio(aspectRatio: i.ratio, child: BacPic(i))),
+            ),
+          ),
+        );
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        child: nb == null || board.isEmpty
+            ? (nb == null
+                ? const SizedBox()
+                : SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(onPressed: () => linkBoard(context, nb), icon: const Icon(Icons.push_pin_outlined), label: const Text('Relier un tableau Pinterest')),
+                  ))
+            : Container(
+                padding: const EdgeInsets.only(left: 12),
+                decoration: BoxDecoration(color: pal.paper, borderRadius: BorderRadius.circular(12), border: Border.all(color: pal.line)),
+                child: Row(children: [
+                  Icon(Icons.push_pin_rounded, size: 18, color: pal.acc),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: InkWell(
+                      onTap: () => linkBoard(context, nb),
+                      child: Text(board.split('/').last.replaceAll('-', ' '), maxLines: 1, overflow: TextOverflow.ellipsis, style: body(14, pal.ink, w: FontWeight.w800)),
+                    ),
+                  ),
+                  bac.boarding
+                      ? Padding(padding: const EdgeInsets.all(14), child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.4, color: pal.acc)))
+                      : IconButton(tooltip: 'Chercher les nouvelles épingles', onPressed: () => bac.syncBoards([board], every: 0), icon: Icon(Icons.refresh_rounded, color: pal.ink)),
+                ]),
+              ),
+      ),
+      if (board.isNotEmpty && bac.boardNote.isNotEmpty) Padding(padding: const EdgeInsets.fromLTRB(16, 6, 16, 0), child: Text(bac.boardNote, style: body(12.5, pal.ink))),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        child: Row(children: [
+          add(Icons.add_photo_alternate_outlined, 'Ajouter des photos',
+              () => _addMany(() async => [for (final f in await ImagePicker().pickMultiImage(maxWidth: 2000, maxHeight: 2000, imageQuality: 92)) await f.readAsBytes()])),
           if (!kIsWeb) add(Icons.photo_camera_outlined, 'Prendre une photo', () => _addMany(() async => [if (await _pick(ImageSource.camera) case final b?) b])),
           if (!kIsWeb) add(Icons.link_rounded, 'Ajouter depuis un lien', _link),
           const Spacer(),
-          if (bac.busy > 0) SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: pal.acc)),
+          if (bac.busy > 0) Padding(padding: const EdgeInsets.all(8), child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.4, color: pal.acc))),
         ]),
-        const SizedBox(height: 6),
-        Expanded(
-          child: SingleChildScrollView(
-            padding: EdgeInsets.only(bottom: sel == null ? 0 : 70),
+      ),
+      Expanded(
+        child: LayoutBuilder(builder: (context, box) {
+          final n = max(2, box.maxWidth ~/ 190);
+          // chaque photo va dans la colonne la moins longue
+          final cols = [for (var c = 0; c < n; c++) <BacItem>[]];
+          final len = List.filled(n, 0.0);
+          for (final i in bac.items) {
+            var c = 0;
+            for (var k = 1; k < n; k++) {
+              if (len[k] < len[c] - .001) c = k;
+            }
+            cols[c].add(i);
+            len[c] += 1 / i.ratio + .03;
+          }
+          return SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(14, 2, 14, 14),
             child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               for (final (ci, col) in cols.indexed) ...[
-                if (ci == 1) const SizedBox(width: 8),
-                Expanded(
-                  child: Column(children: [
-                    for (final i in col)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: GestureDetector(
-                          onTap: () => setState(() => _sel = _sel == i.id ? '' : i.id),
-                          onDoubleTap: () => widget.onTrace(i),
-                          child: Container(
-                            foregroundDecoration: i.id == _sel ? BoxDecoration(border: Border.all(color: pal.acc, width: 3), borderRadius: BorderRadius.circular(3)) : null,
-                            child: ClipRRect(borderRadius: BorderRadius.circular(3), child: AspectRatio(aspectRatio: i.ratio, child: BacPic(i))),
-                          ),
-                        ),
-                      ),
-                  ]),
-                ),
+                if (ci > 0) const SizedBox(width: 8),
+                Expanded(child: Column(children: [for (final i in col) Padding(padding: const EdgeInsets.only(bottom: 8), child: photo(i))])),
               ],
             ]),
-          ),
-        ),
-      ]),
+          );
+        }),
+      ),
       if (sel != null)
-        Positioned(
-          left: 0,
-          right: 0,
-          bottom: 6,
-          child: Center(
-            child: FittedBox(
-              child: Material(
-                color: pal.card,
-                elevation: 6,
-                shadowColor: Colors.black38,
-                borderRadius: BorderRadius.circular(999),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    act(Icons.layers_outlined, 'Décalquer', () => widget.onTrace(sel)),
-                    act(Icons.content_cut_rounded, 'Détourer', () => _cut(sel)),
-                    act(Icons.add_rounded, 'Coller', () => widget.onPaste(sel)),
-                    act(Icons.texture_rounded, 'Tissu', () async {
-                      final f = await fabricFrom(context, store, sel.bytes);
-                      if (f != null) widget.onFabric(f);
-                    }),
-                    IconButton(
-                      tooltip: 'Enlever du bac',
-                      icon: Icon(Icons.delete_outline_rounded, color: pal.soft),
-                      onPressed: () async {
-                        final ok = await _confirm(context, 'Enlever cette photo du bac ?', 'Si tu l’as déjà posée sur une page, elle y reste.');
-                        if (ok) await bac.remove(sel);
-                      },
-                    ),
-                  ]),
-                ),
-              ),
-            ),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          decoration: BoxDecoration(color: pal.paper, border: Border(top: BorderSide(color: pal.line)), borderRadius: const BorderRadius.vertical(bottom: Radius.circular(24))),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(children: [
+              act(Icons.layers_outlined, 'Décalquer', () => widget.onTrace(sel)),
+              act(Icons.add_rounded, 'Coller', () => widget.onPaste(sel)),
+              act(Icons.content_cut_rounded, 'Détourer', () => _cut(sel)),
+              act(Icons.texture_rounded, 'Tissu', () async {
+                final desk = DeskScope.of(context);
+                final f = await fabricFrom(context, store, sel.bytes);
+                if (f == null) return;
+                desk.pour(f);
+                desk.open('tissus');
+              }),
+              act(Icons.delete_outline_rounded, 'Enlever', () async {
+                final ok = await _confirm(context, 'Enlever cette photo ?', 'Si tu l’as déjà posée sur une page, elle y reste.');
+                if (ok) await bac.remove(sel);
+              }),
+            ]),
           ),
         ),
     ]);
   }
+}
+
+(double, double) _fit(BacItem i, double side) => i.ratio >= 1 ? (side, side / i.ratio) : (side * i.ratio, side);
+
+/// Relier (ou changer, ou délier) le tableau Pinterest d'un carnet.
+Future<void> linkBoard(BuildContext context, Notebook nb) async {
+  final store = StoreScope.read(context);
+  final pal = Pal.byId(store.theme);
+  final c = TextEditingController(text: nb.board);
+  var note = '', busy = false;
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(builder: (ctx, setS) {
+      Future<void> go() async {
+        if (busy || c.text.trim().isEmpty) return;
+        setS(() {
+          busy = true;
+          note = '';
+        });
+        var bad = '';
+        try {
+          final b = await findBoard(c.text);
+          if (b == null) {
+            bad = 'Ce n’est pas l’adresse d’un tableau. Ouvre le tableau lui-même, puis copie son lien.';
+          } else {
+            if (!kIsWeb) await fetchBoard(b); // existe-t-il, est-il visible ?
+            nb.board = b;
+            await store.touchNotebook(nb);
+            Bac.it.syncBoards([b], every: 0);
+            if (ctx.mounted) Navigator.pop(ctx);
+            return;
+          }
+        } on BoardMissing {
+          bad = 'Je ne trouve pas ce tableau. Vérifie qu’il n’est pas secret, et l’orthographe.';
+        } catch (e) {
+          debugPrint('Tableau : $e');
+          bad = 'Pinterest ne répond pas. Vérifie ta connexion et réessaie.';
+        }
+        if (ctx.mounted) {
+          setS(() {
+            busy = false;
+            note = bad;
+          });
+        }
+      }
+
+      return AlertDialog(
+        backgroundColor: pal.paper,
+        title: Text('Mon tableau Pinterest', style: titleFont(28, pal.ink)),
+        content: SizedBox(
+          width: 440,
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Tu épingles depuis ton téléphone, les images arrivent ici toutes seules.\n\nLe tableau doit être public. Colle son lien, ou écris « pseudo/nom du tableau ».', style: body(14.5, pal.ink)),
+            const SizedBox(height: 14),
+            TextField(controller: c, autofocus: true, autocorrect: false, decoration: const InputDecoration(hintText: 'https://pin.it/… ou pseudo/couture'), onSubmitted: (_) => go()),
+            if (note.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 10), child: Text(note, style: body(13.5, pal.acc, w: FontWeight.w800))),
+          ]),
+        ),
+        actions: [
+          if (nb.board.isNotEmpty)
+            TextButton(
+              onPressed: () async {
+                nb.board = '';
+                await store.touchNotebook(nb);
+                if (ctx.mounted) Navigator.pop(ctx);
+              },
+              child: const Text('Délier'),
+            ),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annuler')),
+          FilledButton(style: FilledButton.styleFrom(backgroundColor: pal.acc), onPressed: busy ? null : go, child: Text(busy ? 'Je cherche…' : 'Relier')),
+        ],
+      );
+    }),
+  );
 }
 
 Future<bool> _confirm(BuildContext context, String title, String text) async =>
@@ -332,131 +423,7 @@ class BacPic extends StatelessWidget {
       Image(image: ResizeImage(MemoryImage(i.bytes), width: 640, height: 640, policy: ResizeImagePolicy.fit), fit: fit, filterQuality: FilterQuality.medium, gaplessPlayback: true);
 }
 
-/// Deux photos tirées au hasard, à marier.
-class MixDraft extends StatelessWidget {
-  final (String, String) pair;
-  final ValueChanged<(String, String)> onPair;
-  final Future<void> Function(BacItem, BacItem) onSketch;
-  const MixDraft({super.key, required this.pair, required this.onPair, required this.onSketch});
-
-  static void roll(ValueChanged<(String, String)> onPair) {
-    final p = Bac.it.pair();
-    if (p != null) onPair((p.$1.id, p.$2.id));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final pal = palOf(context);
-    return ListenableBuilder(
-      listenable: Bac.it,
-      builder: (context, _) {
-        final a = Bac.it.byId(pair.$1), b = Bac.it.byId(pair.$2);
-        final ready = Bac.it.items.length >= 2;
-        // changer une seule des deux photos
-        void swap(bool first) {
-          final keep = first ? b : a;
-          final l = Bac.it.items.where((i) => i != a && i != b).toList();
-          if (l.isEmpty || keep == null) return;
-          final n = l[Random().nextInt(l.length)];
-          onPair(first ? (n.id, keep.id) : (keep.id, n.id));
-        }
-
-        Widget pic(BacItem i, bool first) => GestureDetector(
-              onTap: () => swap(first),
-              child: ClipRRect(borderRadius: BorderRadius.circular(3), child: SizedBox(width: _fit(i, 210).$1, height: _fit(i, 210).$2, child: BacPic(i))),
-            );
-        return Column(children: [
-          const SizedBox(height: 12), // sous le marque-page
-          SizedBox(
-            height: 216,
-            child: a == null || b == null
-                ? null
-                : Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [pic(a, true), Icon(Icons.add_rounded, size: 40, color: pal.acc), pic(b, false)]),
-          ),
-          const SizedBox(height: 14),
-          Wrap(spacing: 12, children: [
-            FilledButton.icon(
-              style: FilledButton.styleFrom(backgroundColor: pal.acc),
-              onPressed: ready ? () => roll(onPair) : null,
-              icon: const Icon(Icons.casino_outlined),
-              label: const Text('Mélanger'),
-            ),
-            if (a != null && b != null)
-              OutlinedButton.icon(onPressed: () => onSketch(a, b), icon: const Icon(Icons.edit_outlined), label: const Text('Croquer')),
-          ]),
-        ]);
-      },
-    );
-  }
-}
-
 // ================================================================ les tissus
-
-/// La page « Tissus » : ma tissuthèque.
-class FabricPage extends StatelessWidget {
-  const FabricPage({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final store = StoreScope.of(context);
-    final pal = palOf(context);
-    return SingleChildScrollView(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        FabricButtons(onAdded: (f) => editFabric(context, f)),
-        const SizedBox(height: 10),
-        Wrap(spacing: 16, runSpacing: 16, children: [
-          for (final f in store.activeFabrics)
-            GestureDetector(
-              onTap: () => editFabric(context, f),
-              child: SizedBox(
-                width: 164,
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  FabricSwatch(f, width: 164, height: 124),
-                  if (f.name.isNotEmpty || f.size.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 5),
-                      child: Text([f.name, f.size].where((t) => t.isNotEmpty).join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: body(13, pal.ink, w: FontWeight.w800)),
-                    ),
-                ]),
-              ),
-            ),
-        ]),
-      ]),
-    );
-  }
-}
-
-class FabricButtons extends StatelessWidget {
-  final ValueChanged<Fabric> onAdded;
-  const FabricButtons({super.key, required this.onAdded});
-  @override
-  Widget build(BuildContext context) {
-    final store = StoreScope.of(context);
-    final pal = palOf(context);
-    Future<void> go(ImageSource s) async {
-      try {
-        final b = await _pick(s);
-        if (b == null || !context.mounted) return;
-        final f = await fabricFrom(context, store, b);
-        if (f != null) onAdded(f);
-      } catch (e) {
-        debugPrint('Tissu : $e');
-        if (context.mounted) _say(context, 'Cette photo n’a pas pu être ajoutée.');
-      }
-    }
-
-    return Wrap(spacing: 8, runSpacing: 6, children: [
-      if (!kIsWeb)
-        FilledButton.icon(
-          style: FilledButton.styleFrom(backgroundColor: pal.acc),
-          onPressed: () => go(ImageSource.camera),
-          icon: const Icon(Icons.photo_camera_outlined),
-          label: const Text('Photographier un tissu'),
-        ),
-      OutlinedButton.icon(onPressed: () => go(ImageSource.gallery), icon: const Icon(Icons.photo_library_outlined), label: const Text('Galerie')),
-    ]);
-  }
-}
 
 /// Un échantillon, dessiné exactement comme il remplira le dessin.
 class FabricSwatch extends StatelessWidget {
@@ -471,7 +438,7 @@ class FabricSwatch extends StatelessWidget {
       width: width,
       height: height,
       foregroundDecoration: BoxDecoration(borderRadius: BorderRadius.circular(8), border: Border.all(color: on ? pal.acc : pal.line, width: on ? 3 : 1)),
-      child: ClipRRect(borderRadius: BorderRadius.circular(8), child: CustomPaint(painter: _SwatchPainter(f.img, f.scale, f.color))),
+      child: ClipRRect(borderRadius: BorderRadius.circular(8), child: RepaintBoundary(child: CustomPaint(painter: _SwatchPainter(f.look, f.scale, f.color)))),
     );
   }
 }
@@ -482,13 +449,19 @@ class _SwatchPainter extends CustomPainter {
   final int color;
   _SwatchPainter(this.img, this.scale, this.color) : super(repaint: Tex.rev);
   @override
-  void paint(Canvas canvas, Size size) => paintFill(
-      canvas, Fill(color: color, tex: img, scale: scale, runs: [for (var y = 0; y < size.height; y++) ...[y, 0, size.width.ceil() - 1]]));
+  void paint(Canvas canvas, Size size) {
+    if (Cloth.of(img).sheer) {
+      // un fond foncé derrière ce qui est transparent, pour qu'on voie la trame
+      canvas.drawRect(Offset.zero & size, Paint()..color = const Color(0xFF857970));
+    }
+    paintFill(canvas, Fill(color: color, tex: img, scale: scale, runs: [for (var y = 0; y < size.height; y++) ...[y, 0, size.width.ceil() - 1]]));
+  }
+
   @override
   bool shouldRepaint(_SwatchPainter o) => o.img != img || o.scale != scale || o.color != color;
 }
 
-/// Nom, dimensions et taille du motif d'un tissu.
+/// Nom et reste d'un de mes tissus.
 Future<void> editFabric(BuildContext context, Fabric f) async {
   final store = StoreScope.read(context);
   final pal = Pal.byId(store.theme);
@@ -505,19 +478,6 @@ Future<void> editFabric(BuildContext context, Fabric f) async {
           child: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
               LayoutBuilder(builder: (_, b) => FabricSwatch(f, width: b.maxWidth, height: 150)),
-              Row(children: [
-                Text('Motif', style: body(13, pal.ink, w: FontWeight.w800)),
-                Expanded(
-                  child: Slider(
-                    value: f.scale.clamp(.25, 3),
-                    min: .25,
-                    max: 3,
-                    activeColor: pal.acc,
-                    onChanged: (v) => setS(() => f.scale = v),
-                    onChangeEnd: (_) => store.touchFabric(f),
-                  ),
-                ),
-              ]),
               TextFormField(initialValue: f.name, decoration: const InputDecoration(labelText: 'Nom'), onChanged: (v) => f.name = v.trim()),
               TextFormField(initialValue: f.size, decoration: const InputDecoration(labelText: 'Ce qu’il en reste', hintText: '60 × 40, 1 m, chute…'), onChanged: (v) => f.size = v.trim()),
               const SizedBox(height: 14),
@@ -736,15 +696,20 @@ class _LassoPainter extends CustomPainter {
 // ================================================================ le panneau, à droite des pages
 
 class CouturePanel extends StatelessWidget {
-  const CouturePanel({super.key});
+  final String nb;
+  final Future<void> Function(BacItem) onTrace;
+  final Future<void> Function(BacItem, {(String, Offset)? at}) onPaste;
+  const CouturePanel({super.key, required this.nb, required this.onTrace, required this.onPaste});
 
   @override
   Widget build(BuildContext context) {
     final desk = DeskScope.of(context);
     final pal = palOf(context);
+    final own = Desk.drawer(desk.panel); // ces tiroirs défilent eux-mêmes
     final (title, child) = switch (desk.panel) {
+      'photos' => ('Inspirations', PhotoDrawer(nb: nb, onTrace: onTrace, onPaste: onPaste)),
       'sil' => ('Silhouettes', const _SilPanel()),
-      'tissus' => ('Mes tissus', const _FabricPanel()),
+      'tissus' => ('Tissus', const FabricDrawer()),
       _ => ('Calques', const _LayerPanel()),
     };
     return Material(
@@ -753,30 +718,24 @@ class CouturePanel extends StatelessWidget {
       borderRadius: BorderRadius.circular(24),
       child: Column(children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 8, 0),
+          padding: const EdgeInsets.fromLTRB(20, 6, 8, 0),
           child: Row(children: [
-            Expanded(child: Text(title, style: titleFont(28, pal.ink))),
-            IconButton(tooltip: 'Fermer le panneau', onPressed: () => desk.togglePanel(desk.panel), icon: Icon(Icons.close_rounded, color: pal.soft)),
+            Expanded(child: Text(title, style: titleFont(26, pal.ink))),
+            IconButton(
+              tooltip: 'Fermer le panneau',
+              onPressed: () => desk.mode == Mode.deco ? desk.shut() : desk.open(''),
+              icon: Icon(Icons.close_rounded, color: pal.soft),
+            ),
           ]),
         ),
-        Expanded(child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 20), child: SizedBox(width: double.infinity, child: child))),
+        Expanded(child: own ? child : SingleChildScrollView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 20), child: SizedBox(width: double.infinity, child: child))),
       ]),
     );
   }
 }
 
-class _LayerPanel extends StatefulWidget {
+class _LayerPanel extends StatelessWidget {
   const _LayerPanel();
-  @override
-  State<_LayerPanel> createState() => _LayerPanelState();
-}
-
-class _LayerPanelState extends State<_LayerPanel> {
-  @override
-  void initState() {
-    super.initState();
-    Bac.it.load();
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -862,31 +821,8 @@ class _LayerPanelState extends State<_LayerPanel> {
       ], on: true),
       if (g != null) layer(g.type == 'image' ? 'Image' : 'Calque', g, ''),
       if (sil != null) layer('Silhouette', sil, '#sil'),
-      Label('une image du bac', pal.soft),
-      const SizedBox(height: 4),
-      ListenableBuilder(
-        listenable: Bac.it,
-        builder: (context, _) => Wrap(spacing: 8, runSpacing: 8, children: [
-          for (final i in Bac.it.items.take(60))
-            GestureDetector(
-              onTap: () => traceOn(store, page, i),
-              child: ClipRRect(borderRadius: BorderRadius.circular(6), child: SizedBox(width: 92, height: 92, child: BacPic(i))),
-            ),
-          GestureDetector(
-            onTap: () async {
-              final b = await _pick(ImageSource.gallery);
-              if (b != null) await traceOn(store, page, await Bac.it.add(b));
-            },
-            child: Container(
-              width: 92,
-              height: 92,
-              decoration: BoxDecoration(borderRadius: BorderRadius.circular(6), border: Border.all(color: pal.acc.withValues(alpha: .5), width: 1.5)),
-              child: Icon(Icons.add_photo_alternate_outlined, color: pal.acc),
-            ),
-          ),
-        ]),
-      ),
-      const SizedBox(height: 14),
+      if (g == null) TextButton.icon(onPressed: () => desk.open('photos'), icon: const Icon(Icons.photo_outlined), label: const Text('Une photo à décalquer')),
+      if (sil == null) TextButton.icon(onPressed: () => desk.open('sil'), icon: const Icon(Icons.accessibility_new_rounded), label: const Text('Une silhouette')),
       TextButton.icon(onPressed: () => showGuideSheet(context, page), icon: const Icon(Icons.grid_on_rounded), label: const Text('Grille, lettrage, motifs…')),
     ]);
   }
@@ -914,9 +850,9 @@ class _SilPanel extends StatelessWidget {
             width: 142,
             child: Column(children: [
               Container(
-                height: 124,
+                height: 140,
                 width: 142,
-                padding: const EdgeInsets.all(8),
+                padding: const EdgeInsets.all(7),
                 decoration: BoxDecoration(color: pal.paper, borderRadius: BorderRadius.circular(12), border: Border.all(color: on ? pal.acc : pal.line, width: on ? 2.5 : 1)),
                 child: Center(child: child),
               ),
@@ -926,25 +862,54 @@ class _SilPanel extends StatelessWidget {
           ),
         );
 
-    return Wrap(spacing: 12, runSpacing: 12, children: [
-      tile('Aucune', Icon(Icons.crop_portrait_rounded, size: 52, color: pal.line), cur == null, () {
-        if (cur == null) return;
-        cur.del = true;
-        set(cur);
-      }),
-      for (final (k, n) in silhouettes)
-        tile(n, CustomPaint(size: const Size(110, 108), painter: SilhouettePainter(k, pal)), cur?.type == 'silhouette' && cur?.motif == k, () {
+    Widget figure(String k, String n) => tile(n, CustomPaint(size: const Size(100, 126), painter: SilhouettePainter(k, pal)), cur?.type == 'silhouette' && cur?.motif == k, () {
           final keep = cur?.type == 'silhouette' && silhouetteBox(cur!.motif).height == silhouetteBox(k).height; // face, dos, profil : même place, même taille
           set(Guide(
               page: '$page#sil',
               type: 'silhouette',
               motif: k,
               opacity: .9,
-              size: keep ? cur.size : (k == 'buste' ? 640 : k == 'micky' ? 520 : 770),
+              size: keep ? cur.size : (k.endsWith('buste') ? 660 : k == 'micky' ? 520 : 810),
               spacing: keep ? cur.spacing : 1,
               x: keep ? cur.x : .5,
               y: keep ? cur.y : .5));
-        }),
+        });
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      // la largeur se règle ici, sous les yeux
+      if (cur?.type == 'silhouette')
+        Row(children: [
+          Text('Largeur', style: body(13, pal.ink, w: FontWeight.w800)),
+          Expanded(
+            child: Slider(
+              value: cur!.spacing.clamp(.7, 1.6),
+              min: .7,
+              max: 1.6,
+              activeColor: pal.acc,
+              onChanged: (v) {
+                cur.spacing = v;
+                store.refresh();
+              },
+              onChangeEnd: (_) => store.touchGuide(cur),
+            ),
+          ),
+        ]),
+      for (final g in const ['Femme', 'Homme']) ...[
+        Label(g, pal.soft),
+        const SizedBox(height: 6),
+        Wrap(spacing: 12, runSpacing: 10, children: [for (final (k, n, h) in silhouettes) if (h == g) figure(k, n)]),
+        const SizedBox(height: 14),
+      ],
+      Label('et aussi', pal.soft),
+      const SizedBox(height: 6),
+      Wrap(spacing: 12, runSpacing: 12, children: [
+      tile('Aucune', Icon(Icons.crop_portrait_rounded, size: 52, color: pal.line), cur == null, () {
+        if (cur == null) return;
+        cur.del = true;
+        set(cur);
+      }),
+      for (final (k, n, h) in silhouettes)
+        if (h == 'Autres') figure(k, n),
       for (final id in mine)
         tile('À moi', Image.memory(store.imageBytes(id)!, fit: BoxFit.contain), cur?.img == id, () => set(pic(id)), onLong: () async {
           if (!await _confirm(context, 'Enlever cette silhouette ?', 'Les pages qui l’utilisent la gardent.')) return;
@@ -970,6 +935,7 @@ class _SilPanel extends StatelessWidget {
           ..x = b.center.dx / pageW
           ..y = b.center.dy / pageH);
       }),
+      ]),
     ]);
   }
 }
@@ -991,64 +957,332 @@ Future<Uint8List> _drawing(List<Stroke> strokes) async {
   return d!.buffer.asUint8List();
 }
 
-class _FabricPanel extends StatelessWidget {
-  const _FabricPanel();
+/// Le tiroir « Tissus » : on en touche un, on le verse dans une forme, on le règle.
+class FabricDrawer extends StatefulWidget {
+  const FabricDrawer({super.key});
+  @override
+  State<FabricDrawer> createState() => _FabricDrawerState();
+}
+
+class _FabricDrawerState extends State<FabricDrawer> {
+  static String part = 'tex'; // réglage ouvert
+
   @override
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
     final desk = DeskScope.of(context);
     final pal = palOf(context);
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Wrap(spacing: 14, runSpacing: 12, children: [
-        for (final f in store.activeFabrics)
-          GestureDetector(
-            onTap: () => desk.pour(f.id),
-            onLongPress: () => editFabric(context, f),
+    final look = desk.look;
+
+    void set(void Function(Cloth) f, {bool done = true}) => desk.retouch(store, (l) {
+          final c = Cloth.of(l.look).copy();
+          f(c);
+          l.tex = c.id;
+          if (c.color != 0) l.color = c.color;
+        }, done: done);
+
+    Widget pad(Widget child) => Padding(padding: const EdgeInsets.symmetric(horizontal: 14), child: child);
+
+    Widget editor() {
+      final c = Cloth.of(look!.look);
+      Widget slide(String t, double v, double a, double b, void Function(double, bool) f) => pad(Row(children: [
+            SizedBox(width: 92, child: Text(t, style: body(12.5, pal.ink, w: FontWeight.w800))),
+            Expanded(
+              child: SliderTheme(
+                data: SliderTheme.of(context).copyWith(trackHeight: 4),
+                child: Slider(value: v.clamp(a, b), min: a, max: b, activeColor: pal.acc, onChanged: (x) => f(x, false), onChangeEnd: (x) => f(x, true)),
+              ),
+            ),
+          ]));
+      Widget dots(int cur, ValueChanged<int> f, {bool none = false}) {
+        Widget dot(Widget? child, bool on, VoidCallback tap, {Color? c, Gradient? g}) => GestureDetector(
+              onTap: tap,
+              child: Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(color: c, gradient: g, shape: BoxShape.circle, border: Border.all(color: on ? pal.ink : pal.line, width: on ? 3 : 1.2)),
+                child: child,
+              ),
+            );
+        return Wrap(spacing: 7, runSpacing: 7, children: [
+          if (none) dot(Icon(Icons.close_rounded, size: 17, color: pal.soft), cur == 0, () => f(0), c: pal.paper),
+          for (final d in {...dyes, ...store.settings.palette}) dot(null, cur == d, () => f(d), c: Color(d)),
+          dot(null, false, () async {
+            final d = await pickColor(context, store, title: 'Couleur du tissu');
+            if (d != null) f(d);
+          }, g: const SweepGradient(colors: [Colors.red, Colors.yellow, Colors.green, Colors.cyan, Colors.blue, Colors.purple, Colors.red])),
+        ]);
+      }
+
+      Widget thumb(String name, Cloth k, bool on, VoidCallback f, {double scale = .62}) => GestureDetector(
+            onTap: f,
             child: SizedBox(
-              width: 142,
+              width: 66,
+              child: Column(children: [
+                FabricSwatch(Fabric(id: '-', tex: k.id, color: k.color == 0 ? look.color : k.color, scale: scale, mod: 1, order: 0), width: 66, height: 50, on: on),
+                const SizedBox(height: 2),
+                Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: body(10.5, pal.ink, w: FontWeight.w700)),
+              ]),
+            ),
+          );
+      Widget rows(List<Widget> l) => SizedBox(
+            height: 142,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              itemCount: (l.length + 1) ~/ 2,
+              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              itemBuilder: (_, i) => Column(children: [l[i * 2], const SizedBox(height: 4), if (i * 2 + 1 < l.length) l[i * 2 + 1]]),
+            ),
+          );
+      final tabs = [('tex', 'Texture'), ('col', 'Couleur'), ('pat', 'Motif'), ('voile', 'Transparence')];
+      final mine = c.photo ? c.base : '';
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        pad(Row(children: [
+          Expanded(child: LayoutBuilder(builder: (_, b) => FabricSwatch(look, width: b.maxWidth, height: 58))),
+          const SizedBox(width: 8),
+          OutlinedButton(
+            onPressed: () async {
+              final f = Fabric(name: look.name, tex: look.look, color: look.color, scale: look.scale);
+              await store.touchFabric(f);
+              desk.pour(f);
+              if (context.mounted) _say(context, 'Gardé dans mes tissus.');
+            },
+            child: const Text('Garder'),
+          ),
+        ])),
+        const SizedBox(height: 8),
+        pad(FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(children: [
+            for (final (k, n) in tabs)
+              InkWell(
+                borderRadius: BorderRadius.circular(999),
+                onTap: () => setState(() => part = k),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                  decoration: BoxDecoration(color: part == k ? pal.tint : Colors.transparent, borderRadius: BorderRadius.circular(999)),
+                  child: Text(n, style: body(13.5, part == k ? pal.ink : pal.soft, w: FontWeight.w800)),
+                ),
+              ),
+          ]),
+        )),
+        const SizedBox(height: 8),
+        ...switch (part) {
+          'col' => [pad(dots(c.color, (d) => set((k) => k.color = d), none: c.photo)), const SizedBox(height: 10)],
+          'pat' => [
+              rows([
+                thumb('Uni', c.copy()..pat = '', c.pat.isEmpty, () => set((k) => k.pat = '')),
+                for (final (k, n) in patterns) thumb(n, c.copy()..pat = k..patScale = .7, c.pat == k, () => set((x) => x.pat = k), scale: .5),
+              ]),
+              if (c.pat.isNotEmpty) ...[
+                slide('Taille', c.patScale, .25, 2.5, (v, d) => set((k) => k.patScale = v, done: d)),
+                pad(dots(c.patColor, (d) => set((k) => k.patColor = d))),
+                const SizedBox(height: 10),
+              ],
+            ],
+          'voile' => [
+              slide('Transparence', 1 - c.opacity, 0, .9, (v, d) => set((k) => k.opacity = 1 - v, done: d)),
+              pad(Text('Un tissu transparent se pose par-dessus celui qui est déjà là.', style: body(12.5, pal.soft))),
+              const SizedBox(height: 10),
+            ],
+          _ => [
+              rows([
+                for (final (k, n) in textures) thumb(n, c.copy()..base = k..pat = ''..color = c.color == 0 ? look.color : c.color, c.base == k, () => set((x) {
+                      x.base = k;
+                      if (x.color == 0) x.color = look.color;
+                    })),
+                if (mine.isNotEmpty) thumb('Ma photo', Cloth(base: mine, color: 0), true, () {}),
+              ]),
+              slide('Taille', look.scale, .3, 2.5, (v, d) => desk.retouch(store, (l) => l.scale = v, done: d)),
+            ],
+        },
+      ]);
+    }
+
+    Widget tile(Fabric f, {VoidCallback? onLong}) => _Pull(
+          ghost: FabricSwatch(f, width: 90, height: 90),
+          onDrop: (o) async {
+            final at = pageAt(o);
+            if (at == null) return;
+            desk.pour(f);
+            await pourAt(store, desk, at.$1, at.$2);
+          },
+          child: GestureDetector(
+            onTap: () => desk.pour(f),
+            child: SizedBox(
+              width: 94,
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                FabricSwatch(f, width: 142, height: 96, on: desk.fabric == f.id && desk.tool == 'pot'),
-                const SizedBox(height: 4),
-                Text([f.name, f.size].where((t) => t.isNotEmpty).join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: body(12.5, pal.ink, w: FontWeight.w800)),
+                Stack(children: [
+                  FabricSwatch(f, width: 94, height: 72, on: desk.fabric == f.id),
+                  if (onLong != null)
+                    Positioned(
+                      right: 0,
+                      top: 0,
+                      child: GestureDetector(
+                        onTap: onLong,
+                        child: Container(
+                          margin: const EdgeInsets.all(4),
+                          padding: const EdgeInsets.all(3),
+                          decoration: BoxDecoration(color: pal.paper.withValues(alpha: .85), shape: BoxShape.circle),
+                          child: Icon(Icons.more_horiz_rounded, size: 17, color: pal.ink),
+                        ),
+                      ),
+                    ),
+                ]),
+                const SizedBox(height: 3),
+                Text([f.name, f.size].where((t) => t.isNotEmpty).join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: body(11.5, pal.ink, w: FontWeight.w800)),
               ]),
             ),
           ),
+        );
+    Widget button(IconData i, String n, bool on, VoidCallback f) => GestureDetector(
+          onTap: f,
+          child: SizedBox(
+            width: 94,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Container(
+                width: 94,
+                height: 72,
+                decoration: BoxDecoration(color: pal.paper, borderRadius: BorderRadius.circular(8), border: Border.all(color: on ? pal.acc : pal.line, width: on ? 3 : 1)),
+                child: Icon(i, color: pal.acc),
+              ),
+              const SizedBox(height: 3),
+              Text(n, maxLines: 1, style: body(11.5, pal.ink, w: FontWeight.w800)),
+            ]),
+          ),
+        );
+    Future<void> shoot(ImageSource s) async {
+      try {
+        final b = await _pick(s);
+        if (b == null || !context.mounted) return;
+        final f = await fabricFrom(context, store, b);
+        if (f != null) desk.pour(f);
+      } catch (e) {
+        debugPrint('Tissu : $e');
+        if (context.mounted) _say(context, 'Cette photo n’a pas pu être ajoutée.');
+      }
+    }
+
+    final list = SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(14, 4, 14, 18),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (look == null) Padding(padding: const EdgeInsets.only(bottom: 10), child: Text('Touche un tissu, puis une forme fermée de ton dessin.', style: body(13, pal.soft))),
+        Label('prêts à l’emploi', pal.soft),
+        const SizedBox(height: 6),
+        Wrap(spacing: 9, runSpacing: 10, children: [
+          button(Icons.format_color_reset_outlined, 'Vider la forme', desk.fabric == 'none', () => desk.pour(null)),
+          for (final f in readyFabrics) tile(f),
+        ]),
+        const SizedBox(height: 14),
+        Label('mes tissus', pal.soft),
+        const SizedBox(height: 6),
+        Wrap(spacing: 9, runSpacing: 10, children: [
+          if (!kIsWeb) button(Icons.photo_camera_outlined, 'Photographier', false, () => shoot(ImageSource.camera)),
+          button(Icons.photo_library_outlined, 'Galerie', false, () => shoot(ImageSource.gallery)),
+          for (final f in store.activeFabrics) tile(f, onLong: () => editFabric(context, f)),
+        ]),
       ]),
-      const SizedBox(height: 12),
-      FabricButtons(onAdded: (f) => desk.pour(f.id)),
-    ]);
+    );
+    if (look == null) return SizedBox(width: double.infinity, child: list);
+    return LayoutBuilder(builder: (context, b) {
+      if (b.maxWidth > 560) {
+        // tiroir du bas : les réglages à gauche, les tissus à droite
+        return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(child: SingleChildScrollView(child: editor())),
+          Expanded(child: list),
+        ]);
+      }
+      return Column(children: [
+        ConstrainedBox(constraints: BoxConstraints(maxHeight: b.maxHeight * .72), child: SingleChildScrollView(child: editor())),
+        Divider(height: 1, color: pal.line),
+        Expanded(child: list),
+      ]);
+    });
   }
 }
 
-/// Choisir la page où coller : une nouvelle, ou une déjà commencée.
-Future<String?> pickPage(BuildContext context, String nb) {
-  final store = StoreScope.read(context);
-  final pal = Pal.byId(store.theme);
-  return showModalBottomSheet<String>(
-    context: context,
-    backgroundColor: pal.paper,
-    constraints: const BoxConstraints(maxWidth: 680),
-    builder: (ctx) => StoreScope(
-      store: store,
-      child: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(22),
-          child: Wrap(spacing: 12, runSpacing: 12, children: [
-            GestureDetector(
-              onTap: () => Navigator.pop(ctx, ''),
-              child: Container(
-                width: 90,
-                height: 129,
-                decoration: BoxDecoration(borderRadius: BorderRadius.circular(6), border: Border.all(color: pal.acc.withValues(alpha: .6), width: 2)),
-                child: Icon(Icons.add_rounded, color: pal.acc, size: 34),
+// ================================================================ les pages
+
+/// La bande du bas : toutes les pages en petit, et de quoi en ajouter.
+class PageStrip extends StatelessWidget {
+  final String nb;
+  final List<String> open; // pages à l'écran
+  final ValueChanged<String> onOpen;
+  final VoidCallback onAdd;
+  const PageStrip({super.key, required this.nb, required this.open, required this.onOpen, required this.onAdd});
+
+  @override
+  Widget build(BuildContext context) {
+    final store = StoreScope.of(context);
+    final pal = palOf(context);
+    final pages = store.nbPages(nb);
+    const h = 78.0, w = h * pageW / pageH;
+    return Center(
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        shrinkWrap: true,
+        children: [
+          for (final p in pages)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+              child: Tooltip(
+                message: p.title.isEmpty ? 'Page' : p.title,
+                triggerMode: TooltipTriggerMode.manual,
+                child: GestureDetector(
+                  onTap: () => onOpen(p.id),
+                  onLongPress: () => pageMenu(context, store, p),
+                  child: Container(
+                    width: w,
+                    foregroundDecoration: BoxDecoration(border: Border.all(color: open.contains(p.id) ? pal.ink : pal.line, width: open.contains(p.id) ? 2.5 : 1), borderRadius: BorderRadius.circular(5)),
+                    child: ClipRRect(borderRadius: BorderRadius.circular(5), child: PageMini('free:${p.id}')),
+                  ),
+                ),
               ),
             ),
-            for (final p in store.nbPages(nb).reversed) GestureDetector(onTap: () => Navigator.pop(ctx, p.id), child: Container(width: 90, height: 129, foregroundDecoration: BoxDecoration(border: Border.all(color: pal.line, width: 1.5), borderRadius: BorderRadius.circular(6)), child: ClipRRect(borderRadius: BorderRadius.circular(6), child: PageMini('free:${p.id}')))),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+            child: Tooltip(
+              message: 'Une page de plus',
+              child: InkWell(
+                onTap: onAdd,
+                child: Container(
+                  width: w,
+                  decoration: BoxDecoration(color: pal.paper.withValues(alpha: .8), borderRadius: BorderRadius.circular(5), border: Border.all(color: pal.line)),
+                  child: Icon(Icons.add_rounded, color: pal.acc),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// La place d'une page pas encore commencée.
+class NextPage extends StatelessWidget {
+  final int half; // -1 à gauche, 1 à droite, 0 seule
+  final VoidCallback onAdd;
+  const NextPage({super.key, required this.half, required this.onAdd});
+  @override
+  Widget build(BuildContext context) {
+    final pal = palOf(context);
+    const r = Radius.circular(8);
+    return AspectRatio(
+      aspectRatio: pageW / pageH,
+      child: GestureDetector(
+        onTap: onAdd,
+        child: Container(
+          decoration: BoxDecoration(color: Color.lerp(pal.paper, pal.desk, .35), borderRadius: BorderRadius.horizontal(left: half == 1 ? Radius.zero : r, right: half == -1 ? Radius.zero : r)),
+          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(Icons.add_rounded, size: 46, color: pal.acc),
+            Text('Nouvelle page', style: body(15, pal.ink, w: FontWeight.w800)),
           ]),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// Décliner : la page entière, ou six petits dessins à remplir.

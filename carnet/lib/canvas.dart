@@ -58,8 +58,11 @@ class Desk extends ChangeNotifier {
 
   // ----- atelier de création -----
   bool mirror = false; // chaque trait est reflété
-  String panel = ''; // panneau ouvert en mode dessin : calques, sil, tissus
-  String fabric = ''; // tissu versé par le pot de peinture ('' = la couleur)
+  String panel = ''; // panneau ouvert : photos, tissus (dans tous les modes), calques, sil (en dessinant)
+  String fabric = ''; // tissu choisi pour le pot de peinture ('' = la couleur, 'none' = vider)
+  Fabric? look; // ce tissu, avec mes réglages du moment
+  String pouredOn = ''; // page du dernier remplissage : il suit les réglages en direct
+  List<Fill> poured = [];
   bool hideInk = false; // cacher mon dessin pour ne voir que l'image
   String placing = ''; // calque qu'on déplace : '' (image) ou '#sil' (silhouette)
 
@@ -73,15 +76,49 @@ class Desk extends ChangeNotifier {
     notifyListeners();
   }
 
+  void open(String p) {
+    panel = p;
+    notifyListeners();
+  }
+
+  /// Fermer le tiroir et ranger les outils.
+  void shut() {
+    panel = '';
+    setMode(Mode.use);
+  }
+
   void toggleInk() {
     hideInk = !hideInk;
     notifyListeners();
   }
 
-  void pour(String id) {
-    fabric = id;
+  static bool drawer(String p) => p == 'photos' || p == 'tissus';
+
+  /// Prendre un tissu : le stylet le verse dans les formes. Sans tissu, il les vide.
+  void pour(Fabric? f) {
+    fabric = f?.id ?? 'none';
+    look = f?.copy();
     tool = 'pot';
+    mode = Mode.pen;
+    selected = '';
+    washi = null;
     clearSel(notify: false);
+    notifyListeners();
+  }
+
+  /// Régler le tissu choisi. Ce qu'on vient de remplir avec lui change en même temps.
+  void retouch(Store store, void Function(Fabric) f, {bool done = true}) {
+    final l = look;
+    if (l == null) return;
+    final was = l.look, k = l.scale;
+    f(l);
+    final hit = [for (final x in poured) if (x.tex == was && x.scale == k) x];
+    for (final x in hit) {
+      x.tex = l.look;
+      x.scale = l.scale;
+      x.color = l.color;
+    }
+    if (hit.isNotEmpty) done ? store.touchInk(pouredOn) : store.refresh();
     notifyListeners();
   }
 
@@ -94,7 +131,7 @@ class Desk extends ChangeNotifier {
 
   void setMode(Mode m) {
     mode = m;
-    panel = '';
+    if (m == Mode.deco || !drawer(panel)) panel = ''; // un tiroir reste ouvert, sauf pour laisser la place aux stickers
     hideInk = false;
     textEraser = false;
     selected = '';
@@ -135,6 +172,7 @@ class Desk extends ChangeNotifier {
   void setColor(int c) {
     penColor = c;
     fabric = '';
+    look = null;
     if (tool == 'gomme' || tool == 'lasso') tool = 'bille';
     notifyListeners();
   }
@@ -314,7 +352,8 @@ class _PageSheetState extends State<PageSheet> {
     final pal = Pal.byId(store.theme);
     final paper = store.paper(widget.pageKey);
     final decos = store.pageDecos(widget.pageKey);
-    final focused = desk.focusPage == widget.pageKey && desk.mode == Mode.deco;
+    // la page choisie se voit quand on décore, ou quand un tiroir est ouvert : c'est là que les choses se posent
+    final focused = desk.focusPage == widget.pageKey && (desk.mode == Mode.deco || desk.panel.isNotEmpty);
     final paperColor = widget.paperOverride ?? (paper.color == 0 ? pal.paper : Color(paper.color));
     final darkPaper = paperColor.computeLuminance() < 0.3;
 
@@ -342,6 +381,7 @@ class _PageSheetState extends State<PageSheet> {
         child: IgnorePointer(
           ignoring: desk.mode != Mode.use,
           child: Listener(
+            behavior: HitTestBehavior.translucent, // même une page vide se choisit d'un toucher
             onPointerDown: (_) => desk.focus(widget.pageKey),
             child: PageKeyScope(page: widget.pageKey, child: widget.bare ? widget.child : Padding(padding: const EdgeInsets.fromLTRB(34, 30, 34, 26), child: widget.child)),
           ),
@@ -420,6 +460,13 @@ class _PageSheetState extends State<PageSheet> {
         decoration: BoxDecoration(color: pal.ink.withValues(alpha: 0.85), borderRadius: BorderRadius.circular(999)),
         child: Text(t, style: body(14, pal.paper)),
       );
+}
+
+/// La page sous ce point de l'écran, et la position sur cette page : pour y déposer quelque chose.
+(String, Offset)? pageAt(Offset global) {
+  final s = _PageSheetState.at(global);
+  final b = s?.box;
+  return s == null || b == null ? null : (s.widget.pageKey, b.globalToLocal(global));
 }
 
 /// Reconnaissance de l'écriture (Android seulement) : les traits pas encore convertis deviennent des lignes de texte.

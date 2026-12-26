@@ -17,5 +17,16 @@ void main() {
         print('LIEN $u -> $e');
       }
     }
+    for (final b in ['https://www.pinterest.com/marthastewart/sewing-projects/', 'pinterest/official-news']) {
+      try {
+        final p = await findBoard(b), l = await fetchBoard(p!);
+        final i = await imageFromLink(bigPin(l.first.$2));
+        // ignore: avoid_print
+        print('LIEN tableau $p -> ${l.length} épingles, image ${i?.length}');
+      } catch (e) {
+        // ignore: avoid_print
+        print('LIEN tableau $b -> $e');
+      }
+    }
   }, timeout: const Timeout(Duration(minutes: 2)));
 }

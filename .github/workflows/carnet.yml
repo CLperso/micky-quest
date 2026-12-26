@@ -2,7 +2,7 @@ name: Carnet Micky
 
 on:
   push:
-    branches: [main, couture]
+    branches: [main, couture, couture2]
     paths: ['carnet/**', '.github/workflows/carnet.yml']
   workflow_dispatch:
 

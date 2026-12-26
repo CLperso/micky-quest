@@ -68,7 +68,7 @@ class FreeIndex extends StatelessWidget {
           for (final p in pages)
             GestureDetector(
               onTap: () => onSelect(p.id),
-              onLongPress: () => _menu(context, store, p),
+              onLongPress: () => pageMenu(context, store, p),
               child: SizedBox(
                 width: 112,
                 child: Column(children: [
@@ -152,7 +152,10 @@ class FreeIndex extends StatelessWidget {
     onSelect(p.id);
   }
 
-  Future<void> _menu(BuildContext context, Store store, FreePage p) async {
+}
+
+/// Renommer, déplacer, supprimer une page.
+Future<void> pageMenu(BuildContext context, Store store, FreePage p) async {
     final r = await showModalBottomSheet<String>(
       context: context,
       builder: (ctx) => SafeArea(
@@ -199,7 +202,6 @@ class FreeIndex extends StatelessWidget {
         await store.touchFree(p);
         break;
     }
-  }
 }
 
 /// Une page libre : un titre, et toute la place pour écrire, dessiner, coller.
@@ -227,7 +229,7 @@ class FreePageView extends StatelessWidget {
           p.title = t;
           await store.touchFree(p);
         },
-        child: Text(p.title.isEmpty ? 'Sans titre' : p.title, style: styled ? body(11, pal.soft.withValues(alpha: .6)) : titleFont(34, p.title.isEmpty ? pal.soft : pal.ink)),
+        child: Text(p.title.isEmpty ? (store.notebooks[p.nb]?.kind == 'atelier' ? '' : 'Sans titre') : p.title, style: styled ? body(11, pal.soft.withValues(alpha: .6)) : titleFont(34, p.title.isEmpty ? pal.soft : pal.ink)),
       ),
     );
   }
@@ -296,7 +298,7 @@ class _FreeSheetsState extends State<FreeSheets> {
     final desk = DeskScope.of(context);
     final pal = palOf(context);
     final id = widget.id;
-    Desk.sheet = _sc;
+    if (Desk.sheet == null || desk.focusPage == 'free:$id' || desk.focusPage.startsWith('free:$id:')) Desk.sheet = _sc;
     final p = store.freePages[id];
     final n = p?.sheets ?? 1;
     // pendant qu'on écrit, la main posée ne doit pas faire glisser la feuille sous le stylet :

@@ -276,13 +276,14 @@ class Bookmark {
 class Notebook {
   String id;
   String title, sub;
-  String kind; // agenda, journal, pages, atelier (inspirations, pages, tissus)
+  String kind; // agenda, journal, pages, atelier (inspirations et tissus à côté des pages)
+  String board; // tableau Pinterest relié : « pseudo/tableau »
   int color; // couverture
   String theme; // palette du carnet ('' = celle de « Mon style »)
   double order;
   int mod;
   bool del;
-  Notebook({String? id, required this.title, this.sub = '', this.kind = 'pages', this.color = 0xFFB79E86, this.theme = '', double? order, int? mod, this.del = false})
+  Notebook({String? id, required this.title, this.sub = '', this.kind = 'pages', this.board = '', this.color = 0xFFB79E86, this.theme = '', double? order, int? mod, this.del = false})
       : id = id ?? newId(),
         order = order ?? nowMs().toDouble(),
         mod = mod ?? nowMs();
@@ -291,12 +292,13 @@ class Notebook {
       title: _s(j['title']),
       sub: _s(j['sub']),
       kind: _s(j['kind'], 'pages'),
+      board: _s(j['board']),
       color: _i(j['color'], 0xFFB79E86),
       theme: _s(j['theme']),
       order: _d(j['order']),
       mod: _i(j['mod']),
       del: _b(j['del']));
-  Map<String, dynamic> toJson() => {'id': id, 'title': title, 'sub': sub, 'kind': kind, 'color': color, 'theme': theme, 'order': order, 'mod': mod, 'del': del};
+  Map<String, dynamic> toJson() => {'id': id, 'title': title, 'sub': sub, 'kind': kind, if (board.isNotEmpty) 'board': board, 'color': color, 'theme': theme, 'order': order, 'mod': mod, 'del': del};
 }
 
 class Goal {
@@ -592,19 +594,22 @@ class Fabric {
   String id;
   String name;
   String size; // « 60 × 40 », « chute », « 1 m »…
-  double scale; // taille du motif
+  double scale; // taille du tissu
   int color; // couleur moyenne
+  String tex; // tissu composé (voir Cloth) ; vide : la photo seule
   double order;
   int mod;
   bool del;
-  Fabric({String? id, this.name = '', this.size = '', this.scale = 1, this.color = 0xFFDCCBB1, double? order, int? mod, this.del = false})
+  Fabric({String? id, this.name = '', this.size = '', this.scale = 1, this.color = 0xFFDCCBB1, this.tex = '', double? order, int? mod, this.del = false})
       : id = id ?? newId(),
         order = order ?? nowMs().toDouble(),
         mod = mod ?? nowMs();
   String get img => 'fab-$id';
+  String get look => tex.isEmpty ? img : tex;
+  Fabric copy() => Fabric(id: id, name: name, size: size, scale: scale, color: color, tex: look, order: order, mod: mod);
   factory Fabric.fromJson(Map<String, dynamic> j) => Fabric(
-      id: _s(j['id']), name: _s(j['name']), size: _s(j['size']), scale: _d(j['k'], 1), color: _i(j['c'], 0xFFDCCBB1), order: _d(j['order']), mod: _i(j['mod']), del: _b(j['del']));
-  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'size': size, 'k': scale, 'c': color, 'order': order, 'mod': mod, 'del': del};
+      id: _s(j['id']), name: _s(j['name']), size: _s(j['size']), scale: _d(j['k'], 1), color: _i(j['c'], 0xFFDCCBB1), tex: _s(j['x']), order: _d(j['order']), mod: _i(j['mod']), del: _b(j['del']));
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'size': size, 'k': scale, 'c': color, if (tex.isNotEmpty) 'x': tex, 'order': order, 'mod': mod, 'del': del};
 }
 
 /// Le papier d'une page (couleur et motif), ou « default ».

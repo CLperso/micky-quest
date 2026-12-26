@@ -6,12 +6,14 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
 
 import 'canvas.dart';
 import 'guides.dart';
 import 'model.dart';
 import 'store.dart';
 import 'theme.dart';
+import 'tissus.dart';
 
 /// Une pointe de stylo et son comportement.
 /// L'épaisseur ne dépend jamais de la vitesse. Elle ne suit la pression que pour le pinceau.
@@ -49,15 +51,18 @@ class Tex {
   static final Map<String, ui.Image> _img = {};
   static final Set<String> _busy = {};
 
+  /// « t:… » une matière, « m:… » un motif (livrés avec l'appli), sinon une photo du carnet.
   static ui.Image? of(String id) {
     final hit = _img[id];
     if (hit != null || _busy.contains(id)) return hit;
-    final b = source?.call(id);
-    if (b == null) return null;
+    final asset = id.startsWith('t:') || id.startsWith('m:');
+    final b = asset ? null : source?.call(id);
+    if (b == null && !asset) return null;
     _busy.add(id);
     () async {
       try {
-        final c = await ui.instantiateImageCodec(b);
+        final d = b ?? (await rootBundle.load('assets/tissus/${id.startsWith('m:') ? 'm_' : ''}${id.substring(2)}.webp')).buffer.asUint8List();
+        final c = await ui.instantiateImageCodec(d);
         _img[id] = (await c.getNextFrame()).image;
         rev.value++;
       } catch (e) {
@@ -67,19 +72,55 @@ class Tex {
     return null;
   }
 
-  static const tile = 110.0; // largeur du motif sur la page, à la taille 1
+  static const tile = 110.0; // largeur d'une photo de tissu sur la page, à la taille 1
+  static const weave = 200.0; // largeur d'une matière ou d'un motif livré avec l'appli
+
+  static Paint? _shader(String id, double width, TileMode mode) {
+    final im = of(id);
+    if (im == null) return null;
+    final k = width / im.width;
+    return Paint()..shader = ui.ImageShader(im, mode, mode, Matrix4.diagonal3Values(k, k, 1).storage, filterQuality: FilterQuality.medium);
+  }
 }
 
-/// Une zone remplie : couleur unie, ou tissu répété (en miroir, pour qu'on ne voie pas les raccords).
+/// Une zone remplie : couleur unie, ou tissu.
 void paintFill(Canvas canvas, Fill f) {
-  final p = Paint()..color = Color(f.color);
-  final im = f.tex.isEmpty ? null : Tex.of(f.tex);
-  if (im != null) {
-    final k = Tex.tile * f.scale / im.width;
-    p.shader = ui.ImageShader(im, TileMode.mirror, TileMode.mirror, Matrix4.diagonal3Values(k, k, 1).storage, filterQuality: FilterQuality.medium);
-    p.color = const Color(0xFF000000);
+  final path = fillPath(f);
+  if (f.tex.isEmpty) {
+    canvas.drawPath(path, Paint()..color = Color(f.color));
+    return;
   }
-  canvas.drawPath(fillPath(f), p);
+  final c = Cloth.of(f.tex);
+  final plain = Paint()..color = Color(f.color).withValues(alpha: 1);
+  // une photo se répète en miroir, pour qu'on ne voie pas les raccords
+  final base = c.photo ? Tex._shader(c.base, Tex.tile * f.scale, TileMode.mirror) : Tex._shader('t:${c.base}', Tex.weave * f.scale, TileMode.repeated);
+  if (c.plainPhoto) {
+    canvas.drawPath(path, base ?? plain);
+    return;
+  }
+  final r = path.getBounds();
+  canvas.saveLayer(r, Paint()..color = Color.fromRGBO(0, 0, 0, c.opacity));
+  if (c.photo) {
+    canvas.drawRect(r, base ?? plain);
+    if (c.color != 0) {
+      canvas.drawRect(r, Paint()
+        ..color = Color(c.color)
+        ..blendMode = BlendMode.color);
+    }
+  } else {
+    canvas.drawRect(r, Paint()..color = Color(c.color));
+  }
+  final pat = c.pat.isEmpty ? null : Tex._shader('m:${c.pat}', Tex.weave * f.scale * c.patScale, TileMode.repeated);
+  if (pat != null) canvas.drawRect(r, pat..colorFilter = ColorFilter.mode(Color(c.patColor), BlendMode.srcIn));
+  if (!c.photo && base != null) {
+    // la matière éclaire ou assombrit la couleur ; les trous du tulle restent des trous
+    canvas.drawRect(r, base..blendMode = BlendMode.hardLight);
+    if (c.holed) canvas.drawRect(r, base..blendMode = BlendMode.dstIn);
+  }
+  canvas.saveLayer(r, Paint()..blendMode = BlendMode.dstIn);
+  canvas.drawPath(path, Paint()..color = const Color(0xFF000000));
+  canvas.restore();
+  canvas.restore();
 }
 
 /// Le reflet d'un trait de part et d'autre d'un axe vertical.
@@ -119,7 +160,7 @@ class InkCache {
 
   /// Met l'image à jour si besoin. Ensuite, il ne reste à dessiner que les traits à partir de [count].
   void update(List<Stroke> strokes, List<Fill> fills, Size size, double ratio, bool dark) {
-    final f = Object.hash(Tex.rev.value, Object.hashAll(fills.map(identityHashCode)));
+    final f = Object.hash(Tex.rev.value, Object.hashAll(fills.map((x) => Object.hash(identityHashCode(x), x.color, x.tex, x.scale))));
     var ok = ratio == _ratio && dark == _dark && f == _fills && strokes.length >= count;
     for (var i = 0; ok && i < count; i++) {
       if (_sigOf(strokes[i]) != _sig[i]) ok = false;
@@ -416,6 +457,39 @@ Future<Fill?> computeFill(List<Stroke> strokes, Size size, Offset at, int color,
     }
   }
   return runs.isEmpty ? null : Fill(color: color, runs: runs, tex: tex, scale: scale);
+}
+
+/// Verse le tissu ou la couleur choisis dans la forme touchée (et dans sa jumelle si le miroir est allumé).
+Future<bool> pourAt(Store store, Desk desk, String page, Offset pos) async {
+  const size = Size(pageW, pageH);
+  final ink = store.ink(page);
+  final f = desk.look;
+  final axis = desk.mirror ? store.mirrorAxis(page) : null;
+  final spots = [pos, if (axis != null) Offset(2 * axis - pos.dx, pos.dy)];
+  if (desk.fabric == 'none') {
+    if (!ink.fills.any((x) => spots.any(x.contains))) return false;
+    store.snapshot(page);
+    ink.fills.removeWhere((x) => spots.any(x.contains));
+    await store.touchInk(page);
+    return true;
+  }
+  final sheer = f != null && Cloth.of(f.look).sheer;
+  final out = <Fill>[];
+  for (final at in spots) {
+    if (out.any((x) => x.contains(at))) continue; // les deux côtés forment une seule zone
+    final n = await computeFill(ink.strokes, size, at, f?.color ?? desk.penColor, tex: f?.look ?? '', scale: f?.scale ?? 1);
+    if (n == null) continue;
+    if (out.isEmpty) store.snapshot(page);
+    // un nouveau tissu remplace l'ancien ; un tissu transparent se pose par-dessus un tissu opaque
+    ink.fills.removeWhere((x) => x.contains(at) && !(sheer && !Cloth.of(x.tex).sheer));
+    ink.fills.add(n);
+    out.add(n);
+  }
+  if (out.isEmpty) return false;
+  desk.pouredOn = page;
+  desk.poured = out;
+  await store.touchInk(page);
+  return true;
 }
 
 class InkPainter extends CustomPainter {
@@ -795,7 +869,7 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
     }
     if (desk.tool == 'pot') {
       _pointer = null;
-      _paintBucket(pos, store, desk);
+      pourAt(store, desk, widget.pageKey, pos);
       return;
     }
     if (desk.tool == 'forme') {
@@ -962,29 +1036,6 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
     } else {
       setState(() {});
     }
-  }
-
-  Future<void> _paintBucket(Offset pos, Store store, Desk desk) async {
-    final size = context.size;
-    if (size == null) return;
-    final page = widget.pageKey;
-    final ink = store.ink(page);
-    final fab = store.fabrics[desk.fabric];
-    final axis = _axis(store, desk);
-    final out = <Fill>[];
-    for (final at in [pos, if (axis != null) Offset(2 * axis - pos.dx, pos.dy)]) {
-      if (out.any((x) => x.contains(at))) continue; // les deux côtés forment une seule zone
-      final f = await computeFill(ink.strokes, size, at, fab?.color ?? desk.penColor, tex: fab?.img ?? '', scale: fab?.scale ?? 1);
-      if (f == null) continue;
-      if (out.isEmpty) store.snapshot(page);
-      // un nouveau remplissage au même endroit remplace l'ancien
-      ink.fills.removeWhere((x) => x.contains(at));
-      ink.fills.add(f);
-      out.add(f);
-    }
-    if (out.isEmpty) return;
-    await store.touchInk(page);
-    if (mounted) setState(() => _version++);
   }
 
   void _eraseAt(Offset o, Store store, Desk desk) {
@@ -1211,7 +1262,6 @@ class PenBar extends StatelessWidget {
 
     final design = [
       tool('pot', Icons.format_color_fill_rounded, 'Remplir'),
-      if (atelier) tool('tissus', Icons.texture_rounded, 'Tissus', lit: desk.panel == 'tissus', onTap: () => desk.togglePanel('tissus')),
       tool('miroir', Icons.flip_rounded, 'Miroir', lit: desk.mirror, onTap: desk.toggleMirror),
       if (atelier) ...[
         tool('calques', Icons.layers_outlined, 'Calques', lit: desk.panel == 'calques', onTap: () => desk.togglePanel('calques')),

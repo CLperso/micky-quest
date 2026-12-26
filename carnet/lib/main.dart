@@ -84,12 +84,12 @@ class CarnetApp extends StatelessWidget {
 const appVersion = String.fromEnvironment('VERSION', defaultValue: 'dev');
 
 // onglets de l'agenda
-const tCover = 0, tDay = 1, tWeek = 2, tMonth = 3, tFuture = 4, tGoals = 5, tColls = 6, tPages = 7, tTrack = 8, tJournal = 9, tLib = 10, tBac = 11, tFab = 12;
-const tabNames = ['Couverture', 'Jour', 'Semaine', 'Mois', 'Futur', 'Objectifs', 'Collections', 'Pages', 'Suivis', 'Journal', 'Bibliothèque', 'Inspirations', 'Tissus'];
+const tCover = 0, tDay = 1, tWeek = 2, tMonth = 3, tFuture = 4, tGoals = 5, tColls = 6, tPages = 7, tTrack = 8, tJournal = 9, tLib = 10;
+const tabNames = ['Couverture', 'Jour', 'Semaine', 'Mois', 'Futur', 'Objectifs', 'Collections', 'Pages', 'Suivis', 'Journal', 'Bibliothèque'];
 
 /// Les vues d'un carnet. Elles se choisissent dans l'en-tête : sur le carnet, il n'y a que
 /// trois onglets (Bibliothèque, Journal, Agenda).
-List<int> viewsFor(String kind) => switch (kind) { 'agenda' => [tDay, tWeek, tMonth, tFuture], 'journal' => [tJournal], 'atelier' => [tBac, tPages, tFab], _ => [tPages] };
+List<int> viewsFor(String kind) => switch (kind) { 'agenda' => [tDay, tWeek, tMonth, tFuture], 'journal' => [tJournal], _ => [tPages] };
 List<int> moreViewsFor(String kind) => kind == 'agenda' ? [tTrack, tGoals, tCover] : [tCover];
 bool dayTab(int t) => t == tDay || t == tTrack || t == tJournal;
 
@@ -110,8 +110,6 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   String goalSel = '';
   String collSel = '';
   String freeSel = '';
-  (String, String) mix = ('', ''); // les deux photos tirées
-  String mixSel = ''; // page de croquis en cours
   int narrowPage = 0;
   bool styleOpen = false;
   bool flowersMonth = false;
@@ -135,10 +133,12 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       if (mounted) setState(() {});
     });
     _syncTick = Timer.periodic(const Duration(minutes: 3), (_) {
-      if (PenGuard.idle(15)) _sync(); // jamais pendant qu'on écrit
+      if (!PenGuard.idle(15)) return; // jamais pendant qu'on écrit
+      _sync();
+      _boards();
     });
     WidgetsBinding.instance.addPostFrameCallback((_) => _sync());
-    Bac.it.load(); // range ce qui a été partagé vers le carnet
+    Bac.it.load().then((_) => _boards()); // range ce qui a été partagé vers le carnet
   }
 
   @override
@@ -154,12 +154,18 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       _rollDay();
       Bac.it.sweep();
+      _boards();
     }
     if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden || state == AppLifecycleState.inactive) StoreScope.read(context).flush();
     if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
       if (jrnOpen) setState(() => jrnOpen = false);
     }
     if (state == AppLifecycleState.resumed || state == AppLifecycleState.paused) _sync();
+  }
+
+  /// Les nouvelles épingles des tableaux Pinterest reliés à mes carnets.
+  void _boards() {
+    if (mounted) Bac.it.syncBoards([for (final n in StoreScope.read(context).activeNotebooks) n.board]);
   }
 
   String _today = dayKey(DateTime.now());
@@ -207,7 +213,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       jrnSpread = 1;
       desk.select('');
       desk.clearSel(notify: false);
-      tab = switch (n.kind) { 'agenda' => tDay, 'journal' => tJournal, 'atelier' => tBac, _ => tPages };
+      tab = switch (n.kind) { 'agenda' => tDay, 'journal' => tJournal, _ => tPages };
+      desk.panel = '';
       if (n.kind == 'agenda') day = dateOnly(DateTime.now());
       narrowPage = 0;
     });
@@ -219,8 +226,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   /// Ouvre une page libre du carnet, dans le mode voulu.
   void _openPage(String id, Mode m, {String panel = ''}) {
     desk.setMode(m);
-    if (panel.isNotEmpty) desk.togglePanel(panel);
     desk.focus('free:$id');
+    desk.open(panel);
     setState(() {
       tab = tPages;
       freeSel = id;
@@ -228,42 +235,65 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     });
   }
 
-  /// Une photo du bac en transparence, sur une page neuve, stylet prêt.
-  Future<void> _trace(BacItem i) async {
+  /// La page où poser une photo : celle qu'on regarde, ou une neuve s'il n'y en a pas.
+  Future<String> _target() async {
     final store = StoreScope.read(context);
-    final p = await store.addFreePage(paper: 'plain', nb: nbId);
-    await traceOn(store, 'free:${p.id}', i);
-    if (mounted) _openPage(p.id, Mode.pen, panel: 'calques');
+    final p = desk.focusPage.split(':');
+    if (p[0] == 'free' && p.length > 1 && store.freePages[p[1]]?.nb == nbId && !store.freePages[p[1]]!.del) return desk.focusPage;
+    return 'free:${(await store.addFreePage(paper: 'plain', nb: nbId)).id}';
   }
 
-  Future<void> _paste(BacItem i) async {
-    final store = StoreScope.read(context);
-    final to = await pickPage(context, nbId);
-    if (to == null || !mounted) return;
-    final id = to.isEmpty ? (await store.addFreePage(paper: 'plain', nb: nbId)).id : to;
-    final w = i.ratio >= 1 ? 280.0 : 280 * i.ratio;
-    final d = await store.addDeco(Deco(page: 'free:$id', type: 'image', x: 300, y: 300, w: w, h: w / i.ratio, style: {'img': await keepImage(store, i), 'shape': 'plain'}));
+  /// Montre la page [key] (sans changer de double page si elle est déjà ouverte).
+  void _show(String key, Mode m, String panel) {
+    _openPage(key.split(':')[1], m, panel: panel);
+    desk.focus(key);
+  }
+
+  /// Une photo en transparence sous la page ouverte, stylet prêt.
+  Future<void> _trace(BacItem i) async {
+    final page = await _target();
     if (!mounted) return;
-    _openPage(id, Mode.deco);
+    await traceOn(StoreScope.read(context), page, i);
+    if (mounted) _show(page, Mode.pen, 'calques');
+  }
+
+  /// Une photo collée sur la page ouverte, ou là où on l'a lâchée.
+  Future<void> _paste(BacItem i, {(String, Offset)? at}) async {
+    final store = StoreScope.read(context);
+    final page = at?.$1 ?? await _target();
+    if (!page.startsWith('free:')) return;
+    final w = i.ratio >= 1 ? 280.0 : 280 * i.ratio;
+    final d = await store.addDeco(Deco(page: page, type: 'image', x: at?.$2.dx ?? pageW / 2, y: at?.$2.dy ?? pageH * .4, w: w, h: w / i.ratio, style: {'img': await keepImage(store, i), 'shape': 'plain'}));
+    if (!mounted) return;
+    _show(page, Mode.deco, 'photos');
     desk.select(d.id);
   }
 
-  Future<void> _sketch(BacItem a, BacItem b) async {
-    final store = StoreScope.read(context);
-    final p = await mixPage(store, nbId, a, b, Pal.byId(store.theme));
+  Future<void> _addPage() async {
+    final p = await StoreScope.read(context).addFreePage(paper: 'plain', nb: nbId);
     if (!mounted) return;
-    desk.setMode(Mode.pen);
     desk.focus('free:${p.id}');
-    setState(() {
-      mixSel = p.id;
-      narrowPage = 1;
-    });
+    setState(() => freeSel = p.id);
   }
 
-  void _roll() => MixDraft.roll((p) => setState(() {
-        mix = p;
-        mixSel = '';
-      }));
+  /// Carnet de création : tourner les pages. Après la dernière, une place pour la suivante.
+  int _leaf(Store store) {
+    final l = store.nbPages(nbId);
+    return freeSel == '+' ? l.length : max(0, l.indexWhere((p) => p.id == freeSel));
+  }
+
+  void _turn(int dir) {
+    final store = StoreScope.read(context);
+    final l = store.nbPages(nbId);
+    final step = MediaQuery.sizeOf(context).width < 900 ? 1 : 2;
+    final at = _leaf(store) ~/ step * step + dir * step;
+    if (at < 0 || at > l.length) return;
+    setState(() {
+      _swipeDir = dir;
+      freeSel = at < l.length ? l[at].id : '+';
+    });
+    desk.focus(at < l.length ? 'free:$freeSel' : 'plus:L');
+  }
 
   /// Décliner le dessin ouvert.
   Future<void> _decline() async {
@@ -322,14 +352,15 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           final n = store0.activeNotebooks.where((n) => n.kind == 'atelier').firstOrNull;
           if (n != null) {
             nbId = n.id;
-            tab = p[0] == 'bac' ? tBac : tFab;
-            narrowPage = key.endsWith(':R') ? 1 : 0;
+            tab = tPages;
+            desk.panel = p[0] == 'bac' ? 'photos' : 'tissus';
           }
         case 'free':
           nbId = store0.freePages[p[1]]?.nb ?? 'pages';
           tab = tPages;
           freeSel = p[1];
           narrowPage = 1;
+          if (_atelier) desk.focusPage = key;
         default:
           if (p[0].startsWith('jrn')) {
             nbId = p[0] == 'jrn' ? 'journal' : p[0].substring(4);
@@ -351,6 +382,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   void _setTab(int i) => setState(() {
         if (i != tJournal) jrnOpen = false;
         if (i == tLib && desk.mode != Mode.use) desk.setMode(Mode.use);
+        if (i == tLib) desk.panel = '';
         tab = i;
         narrowPage = 0;
         desk.select('');
@@ -403,20 +435,18 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           'Index',
           'Collection'
         );
-      case tBac:
-        final sketch = mixSel.isNotEmpty && !(store.freePages[mixSel]?.del ?? true);
-        return (
-          'bac:L',
-          BacPage(onTrace: _trace, onPaste: _paste, onFabric: (_) => _setTab(tFab)),
-          sketch ? 'free:$mixSel' : 'bac:R',
-          sketch
-              ? Align(alignment: Alignment.topRight, child: IconButton(tooltip: 'Mélanger', onPressed: _roll, icon: Icon(Icons.casino_outlined, color: Pal.byId(store.theme).acc)))
-              : MixDraft(pair: mix, onPair: (p) => setState(() => mix = p), onSketch: _sketch),
-          'Photos',
-          'Mélange'
-        );
-      case tFab:
-        return ('fab:L', const FabricPage(), 'fab:R', const SizedBox.expand(), 'Tissus', 'Notes');
+      case tPages when store.notebooks[nbId]?.kind == 'atelier':
+        // de vraies pages côte à côte : tout le carnet est pour le dessin
+        final l = store.nbPages(nbId);
+        final at = _leaf(store);
+        (String, Widget) leaf(int i, String side) => i < l.length ? ('free:${l[i].id}', FreePageView(id: l[i].id)) : ('plus:$side', const SizedBox());
+        if (MediaQuery.sizeOf(context).width < 900) {
+          final (k, w) = leaf(at, 'L');
+          return (k, w, '', null, 'Page', '');
+        }
+        final (a, wa) = leaf(at ~/ 2 * 2, 'L');
+        final (b, wb) = leaf(at ~/ 2 * 2 + 1, 'R');
+        return (a, wa, b, wb, 'Gauche', 'Droite');
       case tPages:
         final free = store.nbPages(nbId);
         final sel = free.any((p) => p.id == freeSel) ? freeSel : (free.isEmpty ? '' : free.first.id);
@@ -558,7 +588,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     await applyModel(store, page, m.$2);
   }
 
-  void _nav(int dir) => setState(() {
+  void _nav(int dir) => tab == tPages ? _turn(dir) : setState(() {
         _swipeDir = dir;
         if (tab == tJournal) {
           // d'abord les doubles pages du jour, puis le jour d'à côté
@@ -608,10 +638,18 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     final (lk, lw, rk, rw, ln, rn) = _spread(store);
     // la page active : celle qu'on a touchée ou vers laquelle on a glissé, parmi celles affichées
     // (une page libre peut avoir plusieurs feuilles : free:<id>, free:<id>:2…)
+    final atelier = tab == tPages && _atelier;
+    if (atelier) {
+      bool on(String k) => desk.focusPage == k || k.startsWith('free:') && desk.focusPage.startsWith('$k:');
+      if (!on(lk) && !(rk.isNotEmpty && on(rk))) desk.focusPage = rk == 'free:$freeSel' ? rk : lk;
+      if (desk.focusPage.startsWith('free:')) freeSel = desk.focusPage.split(':')[1]; // la page touchée devient la page courante
+    }
     final onLeft = desk.focusPage == lk;
     final onRight = rk.isNotEmpty && (desk.focusPage == rk || (tab == tPages && rk != 'free:' && desk.focusPage.startsWith('$rk:')));
     final single = rw != null && MediaQuery.sizeOf(context).width < 900; // une seule page à l'écran
-    if (single ? !(narrowPage == 0 ? onLeft : onRight) : !(onLeft || onRight)) {
+    if (atelier) {
+      // déjà réglé
+    } else if (single ? !(narrowPage == 0 ? onLeft : onRight) : !(onLeft || onRight)) {
       final right = single ? narrowPage == 1 : tab == tPages && store.freePages[rk.substring(5)] != null;
       desk.focusPage = right ? rk : lk;
     }
@@ -702,8 +740,32 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           else
             Flexible(child: GestureDetector(onTap: _home, child: Text(_navLabel(), maxLines: 1, overflow: TextOverflow.ellipsis, style: titleFont(22, pal.ink)))),
           IconButton(onPressed: () => _nav(1), icon: Icon(Icons.chevron_right_rounded, color: pal.ink)),
+        ] else if (atelier) ...[
+          Flexible(child: Text(store.notebooks[nbId]!.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: titleFont(22, pal.ink))),
+          IconButton(tooltip: 'Page précédente', visualDensity: VisualDensity.compact, onPressed: () => _turn(-1), icon: Icon(Icons.chevron_left_rounded, color: pal.ink)),
+          IconButton(tooltip: 'Page suivante', visualDensity: VisualDensity.compact, onPressed: () => _turn(1), icon: Icon(Icons.chevron_right_rounded, color: pal.ink)),
+          for (final (k, i, t) in const [('photos', Icons.photo_library_outlined, 'Inspirations'), ('tissus', Icons.texture_rounded, 'Tissus')])
+            Tooltip(
+              message: t,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(999),
+                onTap: () => setState(() {
+                  styleOpen = false;
+                  desk.togglePanel(k);
+                }),
+                child: Container(
+                  margin: const EdgeInsets.only(left: 4),
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                  decoration: BoxDecoration(color: desk.panel == k ? pal.tint : pal.card, borderRadius: BorderRadius.circular(999), border: Border.all(color: desk.panel == k ? pal.acc : pal.line)),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(i, size: 19, color: pal.ink),
+                    if (hb.maxWidth >= 1000) Text(' $t', style: body(13, pal.ink, w: FontWeight.w800)),
+                  ]),
+                ),
+              ),
+            ),
         ] else
-          Flexible(child: Text(tab == tPages || tab == tCover || kind == 'atelier' && tab != tLib ? (store.notebooks[nbId]?.title ?? tabNames[tab]) : tabNames[tab], maxLines: 1, overflow: TextOverflow.ellipsis, style: titleFont(22, pal.ink))),
+          Flexible(child: Text(tab == tPages || tab == tCover ? (store.notebooks[nbId]?.title ?? tabNames[tab]) : tabNames[tab], maxLines: 1, overflow: TextOverflow.ellipsis, style: titleFont(22, pal.ink))),
         if (tab == tLib) Padding(padding: const EdgeInsets.only(left: 10, top: 6), child: Text('version $appVersion', style: body(11, pal.soft, w: FontWeight.w700))),
         if (tab != tLib) viewPicker(hb.maxWidth >= 1160),
         ])),
@@ -733,7 +795,10 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         const SizedBox(width: 6),
         IconButton(
           tooltip: 'Mon style',
-          onPressed: () => setState(() => styleOpen = !styleOpen),
+          onPressed: () => setState(() {
+            styleOpen = !styleOpen;
+            desk.panel = '';
+          }),
           icon: Icon(Icons.palette_outlined, color: styleOpen ? pal.acc : pal.soft),
         ),
         IconButton(
@@ -779,7 +844,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             },
             child: Scaffold(
             backgroundColor: pal.desk,
-            floatingActionButton: desk.mode == Mode.use && !styleOpen
+            floatingActionButton: desk.mode == Mode.use && !styleOpen && !atelier
                 ? FloatingActionButton(
                     tooltip: 'Noter vite (Ctrl + K)',
                     backgroundColor: pal.acc,
@@ -799,22 +864,42 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                 Expanded(
                   child: LayoutBuilder(builder: (context, box) {
                     final wide = box.maxWidth >= 900;
-                    final side = desk.mode == Mode.deco
+                    final drawer = atelier && desk.panel.isNotEmpty && (desk.mode == Mode.pen || Desk.drawer(desk.panel));
+                    final side = drawer ? CouturePanel(nb: nbId, onTrace: _trace, onPaste: _paste) : desk.mode == Mode.deco
                         ? const Atelier()
                         : styleOpen
                             ? StylePanel(onClose: () => setState(() => styleOpen = false))
-                            : (desk.mode == Mode.pen && desk.panel.isNotEmpty && _atelier && tab != tCover ? const CouturePanel() : null);
+                            : null;
                     const sideW = 340.0;
                     final locked = tab == tJournal && !jrnOpen;
+                    Widget leaf(String k, Widget w, int half) {
+                      if (k.startsWith('plus:')) return NextPage(half: half, onAdd: _addPage);
+                      final sheet = PageSheet(pageKey: k, flat: true, half: half, onInkLines: (l) => _inkTo(k, l), child: w);
+                      final id = k.substring(5);
+                      return (store.freePages[id]?.sheets ?? 1) > 1 ? FreeSheets(id: id, first: sheet) : sheet;
+                    }
+
                     final Widget planner0 = _Planner(
                       wide: wide,
                       cover: locked ? JournalLock(onUnlock: () => setState(() => jrnOpen = true)) : null,
                       pageId: '$lk|$rk',
                       swipeDir: _swipeDir,
-                      onSwipe: dayTab(tab) && desk.mode == Mode.use && !locked ? (d) {
+                      onSwipe: (dayTab(tab) || atelier) && desk.mode == Mode.use && !locked ? (d) {
                         if (!ZoomBox.busy) _nav(d); // un zoom à deux doigts ne tourne pas la page
                       } : null,
-                      strip: dayTab(tab) && !locked
+                      strip: atelier
+                          ? (desk.mode == Mode.pen
+                              ? null // en dessinant, toute la hauteur est pour la page
+                              : PageStrip(
+                                  nb: nbId,
+                                  open: [for (final k in [lk, rk]) if (k.startsWith('free:')) k.substring(5)],
+                                  onAdd: _addPage,
+                                  onOpen: (id) {
+                                    desk.focus('free:$id');
+                                    setState(() => freeSel = id);
+                                  },
+                                ))
+                          : dayTab(tab) && !locked
                           ? DayStrip(
                               day: day,
                               pagePrefix: tab == tJournal ? jrnPrefix : (tab == tTrack ? 'track' : 'day'),
@@ -839,9 +924,11 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                       book: tab == tLib ? '' : nbId,
                       onLibrary: () => _setTab(tLib),
                       onBook: _openNb,
-                      left: PageSheet(pageKey: lk, flat: true, half: wide && rw != null ? -1 : 0, bare: tab == tCover, paperOverride: tab == tCover ? (coverStyles[store.settings.coverStyle] ?? pal.cover) : null, onInkLines: (l) => _inkTo(lk, l), child: lw),
+                      left: atelier ? leaf(lk, lw, wide ? -1 : 0) : PageSheet(pageKey: lk, flat: true, half: wide && rw != null ? -1 : 0, bare: tab == tCover, paperOverride: tab == tCover ? (coverStyles[store.settings.coverStyle] ?? pal.cover) : null, onInkLines: (l) => _inkTo(lk, l), child: lw),
                       right: rw == null
                           ? null
+                          : atelier
+                              ? leaf(rk, rw, 1)
                           : (tab == tPages && store.freePages[rk.substring(5)] != null)
                               ? FreeSheets(id: rk.substring(5), first: PageSheet(pageKey: rk, flat: true, half: wide ? 1 : 0, onInkLines: (l) => _inkTo(rk, l), child: rw))
                               : PageSheet(pageKey: rk, flat: true, half: wide ? 1 : 0, onInkLines: (l) => _inkTo(rk, l), child: rw),
@@ -852,7 +939,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                         narrowPage = i;
                         desk.focus(i == 0 ? lk : rk);
                       }),
-                      penBar: desk.mode == Mode.pen ? PenBar(onRecognize: android ? _recognize : null, atelier: _atelier && tab != tCover && tab != tLib, onVariant: desk.focusPage.startsWith('free:') ? _decline : null) : null,
+                      penBar: desk.mode == Mode.pen ? PenBar(onRecognize: android ? _recognize : null, atelier: atelier, onVariant: desk.focusPage.startsWith('free:') ? _decline : null) : null,
                       zoom: desk.mode != Mode.deco && tab != tLib,
                     );
                     // gomme à texte : on frotte n'importe où sur la page (bouton gomme, ou bouton du S Pen appuyé)
@@ -874,7 +961,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                     }
                     return Column(children: [
                       Expanded(child: planner),
-                      if (side != null) SizedBox(height: 320, child: side),
+                      if (side != null) SizedBox(height: drawer ? 380 : 320, child: side),
                     ]);
                   }),
                 ),
