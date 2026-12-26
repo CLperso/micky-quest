@@ -404,7 +404,7 @@ void softenUnder(Canvas c, ui.Image src, Stroke s, double ratio) {
     return;
   }
   // estompe : par petits morceaux, l'encre est tirée dans le sens du geste
-  final reach = w * (.35 + 1.5 * force);
+  final reach = w * (.45 + 1.9 * force);
   const n = 9;
   final sigma = reach / n * .75;
   void smear(List<Offset> l, Offset dir) => patch(through(l), (area) {
@@ -415,7 +415,7 @@ void softenUnder(Canvas c, ui.Image src, Stroke s, double ratio) {
               from,
               to.shift(dir * (reach * k / (n - 1))),
               Paint()
-                ..color = const Color.fromRGBO(0, 0, 0, 1 / n)
+                ..color = Color.fromRGBO(0, 0, 0, (n - k) * 2 / (n * (n + 1))) // la traînée s'efface peu à peu
                 ..blendMode = BlendMode.plus);
         }
         c.restore();
