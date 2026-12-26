@@ -452,7 +452,7 @@ class _SwatchPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (Cloth.of(img).sheer) {
       // un fond foncé derrière ce qui est transparent, pour qu'on voie la trame
-      canvas.drawRect(Offset.zero & size, Paint()..color = const Color(0xFFB9AA9C));
+      canvas.drawRect(Offset.zero & size, Paint()..color = const Color(0xFF857970));
     }
     paintFill(canvas, Fill(color: color, tex: img, scale: scale, runs: [for (var y = 0; y < size.height; y++) ...[y, 0, size.width.ceil() - 1]]));
   }
