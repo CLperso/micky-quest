@@ -96,7 +96,7 @@ final readyGroups = [
     _f('tropical', 'Tropical', 'coton', 0xFFF4EFE4, 'tropical', 0xFFE07A6B, 1, 0xFF3F6B57, 0xFFF1C65B),
     _f('fleurettes', 'Fleurettes', 'velours', 0xFF4F6F62, 'fleurs', 0xFFF1E9DB, .8, 0xFF9BB39B, 0xFFD9A441),
   ]),
-  ('Tulles et dentelles', [
+  ('Dentelles', [ // et tulles, voiles, organza
     _f('tulle', 'Tulle', 'tulle', 0xFFE7A3B2),
     _f('tullebrode', 'Tulle brodé', 'tullebrode', 0xFFFFFFFF),
     _f('tullefleuri', 'Tulle fleuri', 'tulle', 0xFFF6DDE0, 'fleurs', 0xFFD9788A, .9, 0xFF8FA585, 0xFFF1D27A),

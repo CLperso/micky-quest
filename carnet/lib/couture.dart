@@ -1239,24 +1239,28 @@ class _FabricDrawerState extends State<FabricDrawer> {
       }
     }
 
-    final families = SizedBox(
-      height: 46,
-      child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.fromLTRB(12, 6, 12, 4), children: [
-        for (final n in [for (final g in readyGroups) g.$1, 'À moi'])
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 3),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(999),
-              onTap: () => setState(() => family = n),
-              child: Container(
-                alignment: Alignment.center,
-                padding: const EdgeInsets.symmetric(horizontal: 13),
-                decoration: BoxDecoration(color: family == n ? pal.acc : pal.paper, borderRadius: BorderRadius.circular(999), border: Border.all(color: family == n ? pal.acc : pal.line)),
-                child: Text(n, style: body(12.5, family == n ? Colors.white : pal.ink, w: FontWeight.w800)),
+    // toutes les familles d'un coup d'œil, sans rien à faire défiler
+    final families = Padding(
+      padding: const EdgeInsets.fromLTRB(12, 7, 12, 5),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        child: Row(children: [
+          for (final n in [for (final g in readyGroups) g.$1, 'À moi'])
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(999),
+                onTap: () => setState(() => family = n),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(color: family == n ? pal.acc : pal.paper, borderRadius: BorderRadius.circular(999), border: Border.all(color: family == n ? pal.acc : pal.line)),
+                  child: Text(n, style: body(12.5, family == n ? Colors.white : pal.ink, w: FontWeight.w800)),
+                ),
               ),
             ),
-          ),
-      ]),
+        ]),
+      ),
     );
     final list = SingleChildScrollView(
       key: ValueKey(family),
