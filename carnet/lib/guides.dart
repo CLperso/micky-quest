@@ -5,7 +5,9 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import 'canvas.dart' show pageH, pageW;
 import 'model.dart';
+import 'silhouettes.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -55,10 +57,24 @@ class GuideLayer extends StatelessWidget {
         final b = _bytes(store, g.img);
         child = b == null
             ? const SizedBox.shrink()
-            : Align(
-                alignment: Alignment(g.x * 2 - 1, g.y * 2 - 1),
-                child: FractionallySizedBox(widthFactor: (g.size / 240).clamp(0.2, 1.0), child: Image.memory(b, fit: BoxFit.contain, gaplessPlayback: true)),
-              );
+            : Stack(clipBehavior: Clip.hardEdge, children: [
+                // (x, y) est le milieu de l'image ; sa taille 240 = toute la largeur de la page
+                Positioned(
+                  left: g.x * pageW - pageW * g.size / 480,
+                  top: g.y * pageH,
+                  width: pageW * g.size / 240,
+                  child: FractionalTranslation(
+                    translation: const Offset(0, -.5),
+                    child: Transform.rotate(
+                      angle: g.rot * pi / 180,
+                      child: Transform.flip(flipX: g.flip, child: Image.memory(b, fit: BoxFit.fitWidth, filterQuality: FilterQuality.medium, gaplessPlayback: true)),
+                    ),
+                  ),
+                ),
+              ]);
+        break;
+      case 'silhouette':
+        child = ClipRect(child: CustomPaint(painter: SilhouettePainter(g.motif, pal, at: Offset(g.x * pageW, g.y * pageH), height: g.size, wide: g.spacing), size: Size.infinite));
         break;
       case 'lettrage':
         child = Align(
@@ -335,8 +351,9 @@ Future<void> showGuideSheet(BuildContext context, String page) async {
                 slider('Haut-bas', g.y, 0, 1, (v) => g.y = v),
               ],
               if (g.type == 'image') ...[
-                slider('Taille', g.size, 50, 240, (v) => g.size = v),
-                slider('Position', g.y, 0, 1, (v) => g.y = v),
+                slider('Taille', g.size, 40, 480, (v) => g.size = v),
+                slider('Gauche-droite', g.x, 0, 1, (v) => g.x = v),
+                slider('Haut-bas', g.y, 0, 1, (v) => g.y = v),
                 TextButton.icon(
                   onPressed: () async {
                     final f = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 1400, maxHeight: 1400, imageQuality: 80);

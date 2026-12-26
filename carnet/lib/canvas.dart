@@ -56,8 +56,46 @@ class Desk extends ChangeNotifier {
     notifyListeners();
   }
 
+  // ----- atelier de création -----
+  bool mirror = false; // chaque trait est reflété
+  String panel = ''; // panneau ouvert en mode dessin : calques, sil, tissus
+  String fabric = ''; // tissu versé par le pot de peinture ('' = la couleur)
+  bool hideInk = false; // cacher mon dessin pour ne voir que l'image
+  String placing = ''; // calque qu'on déplace : '' (image) ou '#sil' (silhouette)
+
+  void toggleMirror() {
+    mirror = !mirror;
+    notifyListeners();
+  }
+
+  void togglePanel(String p) {
+    panel = panel == p ? '' : p;
+    notifyListeners();
+  }
+
+  void toggleInk() {
+    hideInk = !hideInk;
+    notifyListeners();
+  }
+
+  void pour(String id) {
+    fabric = id;
+    tool = 'pot';
+    clearSel(notify: false);
+    notifyListeners();
+  }
+
+  void place(String slot) {
+    tool = 'placer';
+    placing = slot;
+    clearSel(notify: false);
+    notifyListeners();
+  }
+
   void setMode(Mode m) {
     mode = m;
+    panel = '';
+    hideInk = false;
     textEraser = false;
     selected = '';
     washi = null;
@@ -84,6 +122,7 @@ class Desk extends ChangeNotifier {
 
   void setTool(String t) {
     tool = t;
+    placing = '';
     if (t != 'lasso') clearSel(notify: false);
     notifyListeners();
   }
@@ -95,6 +134,7 @@ class Desk extends ChangeNotifier {
 
   void setColor(int c) {
     penColor = c;
+    fabric = '';
     if (tool == 'gomme' || tool == 'lasso') tool = 'bille';
     notifyListeners();
   }
@@ -342,7 +382,8 @@ class _PageSheetState extends State<PageSheet> {
             child: IgnorePointer(child: Transform.rotate(angle: atan2(b.dy - a.dy, b.dx - a.dx), child: renderDeco(Deco(page: '', type: 'washi', w: len, h: h, style: desk.washi), store))),
           );
         }),
-      // calque d'aide, sous l'encre
+      // silhouette, puis image ou calque d'aide, sous l'encre
+      Positioned.fill(child: GuideLayer(page: '${widget.pageKey}#sil')),
       Positioned.fill(child: GuideLayer(page: widget.pageKey)),
       // encre
       Positioned.fill(child: InkLayer(pageKey: widget.pageKey)),
@@ -1048,6 +1089,11 @@ class FramePainter extends CustomPainter {
       ..strokeWidth = 3;
     final f = fill == null ? null : (Paint()..color = fill!);
     switch (pattern) {
+      case 'thin': // case de croquis
+        final rr = RRect.fromRectAndRadius(r.deflate(1), const Radius.circular(5));
+        canvas.drawRRect(rr, f ?? (Paint()..color = Colors.white.withValues(alpha: .55)));
+        canvas.drawRRect(rr, p..strokeWidth = 1.6);
+        break;
       case 'dashed':
         if (f != null) canvas.drawRRect(RRect.fromRectAndRadius(r, const Radius.circular(6)), f);
         final path = Path()..addRRect(RRect.fromRectAndRadius(r.deflate(2), const Radius.circular(6)));

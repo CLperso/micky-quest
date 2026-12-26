@@ -2,7 +2,7 @@ name: Carnet Micky
 
 on:
   push:
-    branches: [main]
+    branches: [main, couture]
     paths: ['carnet/**', '.github/workflows/carnet.yml']
   workflow_dispatch:
 
@@ -80,7 +80,17 @@ jobs:
           if [ $code -ne 0 ]; then python3 ci/build_errors.py web.txt; exit $code; fi
           touch build/web/.nojekyll
 
+      # hors de main : rien n'est publié, on garde seulement de quoi vérifier
+      - name: Garder l'essai
+        if: github.ref != 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: essai-web
+          path: carnet/build/web
+          retention-days: 3
+
       - name: Publier l'APK
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: carnet-v1.0.${{ github.run_number }}
@@ -91,6 +101,7 @@ jobs:
           make_latest: true
 
       - name: Mettre en ligne la version PC
+        if: github.ref == 'refs/heads/main'
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}

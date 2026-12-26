@@ -4,6 +4,8 @@ import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 
 import '../canvas.dart';
+import '../guides.dart';
+import '../ink.dart';
 import '../kit.dart';
 import '../model.dart';
 import '../store.dart';
@@ -11,6 +13,38 @@ import '../theme.dart';
 import '../widgets.dart';
 
 const freePapers = [('dots', 'Points'), ('grid', 'Quadrillé'), ('lines', 'Lignes'), ('plain', 'Uni')];
+
+/// Une page en miniature : papier, déco, silhouette et dessin.
+class PageMini extends StatelessWidget {
+  final String page;
+  const PageMini(this.page, {super.key});
+  @override
+  Widget build(BuildContext context) {
+    final store = StoreScope.of(context);
+    final pal = palOf(context);
+    final paper = store.paper(page);
+    final ink = store.inks[page];
+    return IgnorePointer(
+      child: RepaintBoundary(
+        child: FittedBox(
+          child: SizedBox(
+            width: pageW,
+            height: pageH,
+            child: ColoredBox(
+              color: paper.color == 0 ? pal.paper : Color(paper.color),
+              child: Stack(children: [
+                for (final d in store.pageDecos(page))
+                  Positioned(left: d.x - d.w / 2, top: d.y - d.h / 2, width: d.w, height: d.h, child: Transform.rotate(angle: d.rot, child: renderDeco(d, store))),
+                Positioned.fill(child: GuideLayer(page: '$page#sil')),
+                if (ink != null) Positioned.fill(child: CustomPaint(painter: InkPainter(ink.strokes, null, 0, fills: ink.fills, dark: pal.dark))),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 /// L'index des pages libres : journal, dessins, mind maps…
 class FreeIndex extends StatelessWidget {
@@ -25,6 +59,7 @@ class FreeIndex extends StatelessWidget {
     final pal = palOf(context);
     final pages = store.nbPages(nb);
     final book = store.notebooks[nb];
+    final atelier = book?.kind == 'atelier';
     return SingleChildScrollView(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         PageTitle(id: 'pages.$nb', over: 'tout ce que je garde', title: book?.title ?? 'Mes pages'),
@@ -46,10 +81,10 @@ class FreeIndex extends StatelessWidget {
                       border: Border.all(color: p.id == selected ? pal.acc : pal.line, width: p.id == selected ? 3 : 1.5),
                       boxShadow: const [BoxShadow(color: Color(0x14000000), blurRadius: 6, offset: Offset(0, 2))],
                     ),
-                    child: ClipRRect(borderRadius: BorderRadius.circular(8), child: CustomPaint(painter: MiniPaper(p.paper, pal.dot))),
+                    child: ClipRRect(borderRadius: BorderRadius.circular(8), child: atelier ? FittedBox(fit: BoxFit.cover, child: SizedBox(width: pageW, height: pageH, child: PageMini('free:${p.id}'))) : CustomPaint(painter: MiniPaper(p.paper, pal.dot))),
                   ),
                   const SizedBox(height: 5),
-                  Text(p.title.isEmpty ? 'Sans titre' : p.title, maxLines: 2, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis, style: body(12, pal.ink, w: FontWeight.w800)),
+                  Text(p.title.isEmpty ? (atelier ? '' : 'Sans titre') : p.title, maxLines: 2, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis, style: body(12, pal.ink, w: FontWeight.w800)),
                 ]),
               ),
             ),
@@ -71,6 +106,11 @@ class FreeIndex extends StatelessWidget {
   }
 
   Future<void> _add(BuildContext context, Store store) async {
+    if (store.notebooks[nb]?.kind == 'atelier') {
+      // carnet de création : une page blanche, tout de suite
+      onSelect((await store.addFreePage(paper: 'plain', nb: nb)).id);
+      return;
+    }
     final pal = Pal.byId(store.theme);
     final paper = await showModalBottomSheet<String>(
       context: context,
@@ -140,7 +180,7 @@ class FreeIndex extends StatelessWidget {
         await store.moveFree(p, 1);
         break;
       case 'move':
-        final books = store.activeNotebooks.where((n) => n.kind == 'pages' && n.id != p.nb).toList();
+        final books = store.activeNotebooks.where((n) => (n.kind == 'pages' || n.kind == 'atelier') && n.id != p.nb).toList();
         if (books.isEmpty) return;
         final to = await showModalBottomSheet<String>(
           context: context,
@@ -176,7 +216,8 @@ class FreePageView extends StatelessWidget {
       return const SizedBox.expand();
     }
     // une page faite d'un modèle porte déjà son titre décoré : on garde juste un petit nom discret
-    final styled = store.pageDecos('free:$id').any((d) => d.type == 'text' || d.type == 'shape');
+    // (dans un carnet de création, le nom reste toujours discret : la page est pour le dessin)
+    final styled = store.notebooks[p.nb]?.kind == 'atelier' || store.pageDecos('free:$id').any((d) => d.type == 'text' || d.type == 'shape');
     return Align(
       alignment: styled ? Alignment.bottomRight : Alignment.topLeft,
       child: GestureDetector(

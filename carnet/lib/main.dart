@@ -8,7 +8,9 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'atelier.dart';
+import 'bac.dart';
 import 'canvas.dart';
+import 'couture.dart';
 import 'index.dart';
 import 'ink.dart';
 import 'kit.dart';
@@ -49,6 +51,7 @@ Future<void> main() async {
   };
   final store = Store();
   await store.load();
+  Tex.source = store.imageBytes;
   InkReader.install();
   runApp(StoreScope(store: store, child: const CarnetApp()));
 }
@@ -81,12 +84,12 @@ class CarnetApp extends StatelessWidget {
 const appVersion = String.fromEnvironment('VERSION', defaultValue: 'dev');
 
 // onglets de l'agenda
-const tCover = 0, tDay = 1, tWeek = 2, tMonth = 3, tFuture = 4, tGoals = 5, tColls = 6, tPages = 7, tTrack = 8, tJournal = 9, tLib = 10;
-const tabNames = ['Couverture', 'Jour', 'Semaine', 'Mois', 'Futur', 'Objectifs', 'Collections', 'Pages', 'Suivis', 'Journal', 'Bibliothèque'];
+const tCover = 0, tDay = 1, tWeek = 2, tMonth = 3, tFuture = 4, tGoals = 5, tColls = 6, tPages = 7, tTrack = 8, tJournal = 9, tLib = 10, tBac = 11, tFab = 12;
+const tabNames = ['Couverture', 'Jour', 'Semaine', 'Mois', 'Futur', 'Objectifs', 'Collections', 'Pages', 'Suivis', 'Journal', 'Bibliothèque', 'Inspirations', 'Tissus'];
 
 /// Les vues d'un carnet. Elles se choisissent dans l'en-tête : sur le carnet, il n'y a que
 /// trois onglets (Bibliothèque, Journal, Agenda).
-List<int> viewsFor(String kind) => kind == 'agenda' ? [tDay, tWeek, tMonth, tFuture] : [kind == 'journal' ? tJournal : tPages];
+List<int> viewsFor(String kind) => switch (kind) { 'agenda' => [tDay, tWeek, tMonth, tFuture], 'journal' => [tJournal], 'atelier' => [tBac, tPages, tFab], _ => [tPages] };
 List<int> moreViewsFor(String kind) => kind == 'agenda' ? [tTrack, tGoals, tCover] : [tCover];
 bool dayTab(int t) => t == tDay || t == tTrack || t == tJournal;
 
@@ -107,6 +110,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   String goalSel = '';
   String collSel = '';
   String freeSel = '';
+  (String, String) mix = ('', ''); // les deux photos tirées
+  String mixSel = ''; // page de croquis en cours
   int narrowPage = 0;
   bool styleOpen = false;
   bool flowersMonth = false;
@@ -133,6 +138,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       if (PenGuard.idle(15)) _sync(); // jamais pendant qu'on écrit
     });
     WidgetsBinding.instance.addPostFrameCallback((_) => _sync());
+    Bac.it.load(); // range ce qui a été partagé vers le carnet
   }
 
   @override
@@ -145,7 +151,10 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _rollDay();
+    if (state == AppLifecycleState.resumed) {
+      _rollDay();
+      Bac.it.sweep();
+    }
     if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden || state == AppLifecycleState.inactive) StoreScope.read(context).flush();
     if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
       if (jrnOpen) setState(() => jrnOpen = false);
@@ -198,10 +207,75 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       jrnSpread = 1;
       desk.select('');
       desk.clearSel(notify: false);
-      tab = switch (n.kind) { 'agenda' => tDay, 'journal' => tJournal, _ => tPages };
+      tab = switch (n.kind) { 'agenda' => tDay, 'journal' => tJournal, 'atelier' => tBac, _ => tPages };
       if (n.kind == 'agenda') day = dateOnly(DateTime.now());
       narrowPage = 0;
     });
+  }
+
+  // ---------- carnet de création ----------
+  bool get _atelier => StoreScope.read(context).notebooks[nbId]?.kind == 'atelier';
+
+  /// Ouvre une page libre du carnet, dans le mode voulu.
+  void _openPage(String id, Mode m, {String panel = ''}) {
+    desk.setMode(m);
+    if (panel.isNotEmpty) desk.togglePanel(panel);
+    desk.focus('free:$id');
+    setState(() {
+      tab = tPages;
+      freeSel = id;
+      narrowPage = 1;
+    });
+  }
+
+  /// Une photo du bac en transparence, sur une page neuve, stylet prêt.
+  Future<void> _trace(BacItem i) async {
+    final store = StoreScope.read(context);
+    final p = await store.addFreePage(paper: 'plain', nb: nbId);
+    await traceOn(store, 'free:${p.id}', i);
+    if (mounted) _openPage(p.id, Mode.pen, panel: 'calques');
+  }
+
+  Future<void> _paste(BacItem i) async {
+    final store = StoreScope.read(context);
+    final to = await pickPage(context, nbId);
+    if (to == null || !mounted) return;
+    final id = to.isEmpty ? (await store.addFreePage(paper: 'plain', nb: nbId)).id : to;
+    final w = i.ratio >= 1 ? 280.0 : 280 * i.ratio;
+    final d = await store.addDeco(Deco(page: 'free:$id', type: 'image', x: 300, y: 300, w: w, h: w / i.ratio, style: {'img': await keepImage(store, i), 'shape': 'plain'}));
+    if (!mounted) return;
+    _openPage(id, Mode.deco);
+    desk.select(d.id);
+  }
+
+  Future<void> _sketch(BacItem a, BacItem b) async {
+    final store = StoreScope.read(context);
+    final p = await mixPage(store, nbId, a, b, Pal.byId(store.theme));
+    if (!mounted) return;
+    desk.setMode(Mode.pen);
+    desk.focus('free:${p.id}');
+    setState(() {
+      mixSel = p.id;
+      narrowPage = 1;
+    });
+  }
+
+  void _roll() => MixDraft.roll((p) => setState(() {
+        mix = p;
+        mixSel = '';
+      }));
+
+  /// Décliner le dessin ouvert.
+  Future<void> _decline() async {
+    final store = StoreScope.read(context);
+    final page = desk.focusPage;
+    final p = store.freePages[page.startsWith('free:') ? page.split(':')[1] : ''];
+    if (p == null) return;
+    final n = await declineSheet(context, p, page);
+    if (n != null && mounted) {
+      final keep = desk.panel;
+      _openPage(n.id, Mode.pen, panel: keep);
+    }
   }
 
   /// Régler le style d'un carnet sans quitter la bibliothèque.
@@ -243,6 +317,14 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           nbId = 'agenda';
           day = parseDay('${p[1]}-01');
           tab = tMonth;
+        case 'bac':
+        case 'fab':
+          final n = store0.activeNotebooks.where((n) => n.kind == 'atelier').firstOrNull;
+          if (n != null) {
+            nbId = n.id;
+            tab = p[0] == 'bac' ? tBac : tFab;
+            narrowPage = key.endsWith(':R') ? 1 : 0;
+          }
         case 'free':
           nbId = store0.freePages[p[1]]?.nb ?? 'pages';
           tab = tPages;
@@ -321,6 +403,20 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           'Index',
           'Collection'
         );
+      case tBac:
+        final sketch = mixSel.isNotEmpty && !(store.freePages[mixSel]?.del ?? true);
+        return (
+          'bac:L',
+          BacPage(onTrace: _trace, onPaste: _paste, onFabric: (_) => _setTab(tFab)),
+          sketch ? 'free:$mixSel' : 'bac:R',
+          sketch
+              ? Align(alignment: Alignment.topRight, child: IconButton(tooltip: 'Mélanger', onPressed: _roll, icon: Icon(Icons.casino_outlined, color: Pal.byId(store.theme).acc)))
+              : MixDraft(pair: mix, onPair: (p) => setState(() => mix = p), onSketch: _sketch),
+          'Photos',
+          'Mélange'
+        );
+      case tFab:
+        return ('fab:L', const FabricPage(), 'fab:R', const SizedBox.expand(), 'Tissus', 'Notes');
       case tPages:
         final free = store.nbPages(nbId);
         final sel = free.any((p) => p.id == freeSel) ? freeSel : (free.isEmpty ? '' : free.first.id);
@@ -607,7 +703,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             Flexible(child: GestureDetector(onTap: _home, child: Text(_navLabel(), maxLines: 1, overflow: TextOverflow.ellipsis, style: titleFont(22, pal.ink)))),
           IconButton(onPressed: () => _nav(1), icon: Icon(Icons.chevron_right_rounded, color: pal.ink)),
         ] else
-          Flexible(child: Text(tab == tPages || tab == tCover ? (store.notebooks[nbId]?.title ?? tabNames[tab]) : tabNames[tab], maxLines: 1, overflow: TextOverflow.ellipsis, style: titleFont(22, pal.ink))),
+          Flexible(child: Text(tab == tPages || tab == tCover || kind == 'atelier' && tab != tLib ? (store.notebooks[nbId]?.title ?? tabNames[tab]) : tabNames[tab], maxLines: 1, overflow: TextOverflow.ellipsis, style: titleFont(22, pal.ink))),
         if (tab == tLib) Padding(padding: const EdgeInsets.only(left: 10, top: 6), child: Text('version $appVersion', style: body(11, pal.soft, w: FontWeight.w700))),
         if (tab != tLib) viewPicker(hb.maxWidth >= 1160),
         ])),
@@ -705,7 +801,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                     final wide = box.maxWidth >= 900;
                     final side = desk.mode == Mode.deco
                         ? const Atelier()
-                        : (styleOpen ? StylePanel(onClose: () => setState(() => styleOpen = false)) : null);
+                        : styleOpen
+                            ? StylePanel(onClose: () => setState(() => styleOpen = false))
+                            : (desk.mode == Mode.pen && desk.panel.isNotEmpty && _atelier && tab != tCover ? const CouturePanel() : null);
                     const sideW = 340.0;
                     final locked = tab == tJournal && !jrnOpen;
                     final Widget planner0 = _Planner(
@@ -754,7 +852,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                         narrowPage = i;
                         desk.focus(i == 0 ? lk : rk);
                       }),
-                      penBar: desk.mode == Mode.pen ? PenBar(onRecognize: android ? _recognize : null) : null,
+                      penBar: desk.mode == Mode.pen ? PenBar(onRecognize: android ? _recognize : null, atelier: _atelier && tab != tCover && tab != tLib, onVariant: desk.focusPage.startsWith('free:') ? _decline : null) : null,
                       zoom: desk.mode != Mode.deco && tab != tLib,
                     );
                     // gomme à texte : on frotte n'importe où sur la page (bouton gomme, ou bouton du S Pen appuyé)
@@ -849,6 +947,8 @@ class _Planner extends StatelessWidget {
       child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
         bookTab('Bibliothèque', book.isEmpty, pal.card, onLibrary),
         for (final (i, id) in const ['journal', 'agenda'].indexed) bookTab(store.notebooks[id]?.title ?? id, book == id, tabs[i + 1], () => onBook(id)),
+        // un autre carnet : son onglet n'apparaît que lorsqu'il est ouvert
+        if (store.notebooks[book] case final n? when book != 'journal' && book != 'agenda') bookTab(n.title, true, Color.lerp(Color(n.color), pal.card, .45)!, () => onBook(book)),
       ]),
     );
 
