@@ -82,13 +82,18 @@ jobs:
           touch build/web/.nojekyll
 
       # hors de main : rien n'est publié, on garde seulement de quoi vérifier
+      - name: Lien d'une épingle (essai)
+        if: github.ref != 'refs/heads/main'
+        run: flutter test tool/lien_test.dart 2>&1 | grep LIEN || true
+
       - name: Garder l'essai
         if: github.ref != 'refs/heads/main'
-        uses: actions/upload-artifact@v4
+        uses: peaceiris/actions-gh-pages@v4
         with:
-          name: essai-web
-          path: carnet/build/web
-          retention-days: 3
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: carnet/build/web
+          publish_branch: essai-web
+          force_orphan: true
 
       - name: Publier l'APK
         if: github.ref == 'refs/heads/main'
