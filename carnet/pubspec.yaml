@@ -28,6 +28,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/micky/
+    - assets/tissus/
   fonts:
     - family: Nunito
       fonts:

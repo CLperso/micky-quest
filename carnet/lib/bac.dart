@@ -121,11 +121,65 @@ class Bac extends ChangeNotifier {
     await disk.removeBac(i.file);
   }
 
-  /// Deux photos au hasard, jamais deux fois la même.
-  (BacItem, BacItem)? pair([Random? r]) {
-    if (items.length < 2) return null;
-    final l = [...items]..shuffle(r ?? Random());
-    return (l[0], l[1]);
+  // ---------------------------------------------------------------- tableaux Pinterest
+  String boardNote = ''; // ce qui n'a pas marché, à dire dans le tiroir
+  bool boarding = false;
+  DateTime? _boardAt;
+  Set<String>? _pins; // épingles déjà arrivées une fois : une photo enlevée ne revient pas
+
+  /// Va chercher les nouvelles épingles des tableaux reliés, au plus toutes les [every] minutes.
+  Future<void> syncBoards(Iterable<String> boards, {int every = 5, http.Client? client}) async {
+    final l = boards.where((b) => b.isNotEmpty).toSet();
+    if (l.isEmpty || boarding || kIsWeb && client == null) return;
+    if (_boardAt != null && DateTime.now().difference(_boardAt!).inMinutes < every) return;
+    boarding = true;
+    _boardAt = DateTime.now();
+    notifyListeners();
+    final c = client ?? http.Client();
+    var note = '';
+    try {
+      await load();
+      final seen = _pins ??= (await disk.readNote('pins.txt')).split('\n').where((t) => t.isNotEmpty).toSet();
+      for (final b in l) {
+        try {
+          final pins = [for (final p in await fetchBoard(b, client: c)) if (!seen.contains(p.$1)) p];
+          final now = nowMs();
+          // par petits paquets, la plus récente devant
+          for (var k = 0; k < pins.length; k += 4) {
+            await Future.wait([for (var i = k; i < min(k + 4, pins.length); i++) _addPin(pins[i], now - i, seen, c)]);
+            items.sort((a, b) => b.id.compareTo(a.id));
+            notifyListeners();
+            await disk.writeNote('pins.txt', seen.join('\n'));
+          }
+        } on BoardMissing {
+          note = 'Tableau introuvable. Vérifie sur Pinterest qu’il n’est pas secret.';
+        } catch (e) {
+          debugPrint('Tableau $b : $e');
+          note = 'Pinterest ne répond pas pour l’instant.';
+        }
+      }
+    } finally {
+      if (client == null) c.close();
+      boarding = false;
+      boardNote = note;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _addPin((String, String) p, int at, Set<String> seen, http.Client c) async {
+    try {
+      Future<http.Response> get(String u) => c.get(Uri.parse(u), headers: _agent).timeout(const Duration(seconds: 25));
+      var r = await get(bigPin(p.$2));
+      if (!_isImage(r)) r = await get(p.$2);
+      if (!_isImage(r)) return;
+      final (b, w, h) = await lighten(r.bodyBytes, 1000);
+      final it = BacItem('$at-p${p.$1}', w, h, false, b);
+      await disk.writeBac(it.file, b);
+      items.add(it);
+      seen.add(p.$1);
+    } catch (e) {
+      debugPrint('Épingle ${p.$1} : $e'); // on réessaiera la prochaine fois
+    }
   }
 
   static const _ch = MethodChannel('carnet/cut');
@@ -260,20 +314,22 @@ const _agent = {'User-Agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.3
 /// L'adresse contenue dans un texte partagé.
 String? linkIn(String text) => RegExp(r'https?://[^\s<>"]+').firstMatch(text)?[0];
 
+/// La même image Pinterest, en grand.
+String bigPin(String url) => url.replaceFirst(RegExp(r'pinimg\.com/\d+x\d*(_RS)?/'), 'pinimg.com/736x/');
+
 /// L'image principale annoncée par une page web (c'est celle des aperçus de liens).
 String? imageInHtml(String html) {
   String clean(String s) => s.replaceAll('&amp;', '&').replaceAll(r'\u002F', '/').replaceAll(r'\/', '/');
-  String big(String s) => s.replaceFirst(RegExp(r'pinimg\.com/\d+x\d*(_RS)?/'), 'pinimg.com/736x/');
   for (final key in const ['og:image', 'twitter:image']) {
     for (final m in RegExp(r'<meta[^>]+>', caseSensitive: false).allMatches(html)) {
       final tag = m[0]!;
       if (!RegExp('["\']$key(:src|:secure_url)?["\']').hasMatch(tag)) continue;
       final u = RegExp('content=["\']([^"\']+)["\']').firstMatch(tag)?[1];
-      if (u != null && u.startsWith('http')) return big(clean(u));
+      if (u != null && u.startsWith('http')) return bigPin(clean(u));
     }
   }
   final pin = RegExp(r'https:(?:\\?/|\\u002F){2}i\.pinimg\.com[^"\s\)]+?\.(?:jpg|png|webp)').firstMatch(html)?[0];
-  return pin == null ? null : big(clean(pin));
+  return pin == null ? null : bigPin(clean(pin));
 }
 
 bool _isImage(http.Response r) => r.statusCode == 200 && (r.headers['content-type'] ?? '').startsWith('image/') && r.bodyBytes.length > 500;
@@ -300,6 +356,97 @@ Future<Uint8List?> imageFromLink(String text, {http.Client? client}) async {
     return _isImage(i) ? i.bodyBytes : null;
   } on FormatException {
     return null;
+  } finally {
+    if (client == null) c.close();
+  }
+}
+
+// ---------------------------------------------------------------- tableaux Pinterest
+
+class BoardMissing implements Exception {}
+
+/// « pseudo/tableau » d'après l'adresse d'un tableau. Null si c'est autre chose (épingle, profil, recherche…).
+String? boardPath(String url) {
+  final u = Uri.tryParse(url);
+  if (u == null || !RegExp(r'^([a-z]+\.)?pinterest(\.[a-z]+)+$').hasMatch(u.host) || u.host.startsWith('api.')) return null;
+  final s = u.pathSegments.where((t) => t.isNotEmpty).toList();
+  if (s.length < 2 || s[0].startsWith('_') || s[1].startsWith('_')) return null;
+  if (const {'pin', 'ideas', 'search', 'today', 'explore', 'topics', 'business', 'settings', 'url_shortener', 'login', 'signup'}.contains(s[0])) return null;
+  return '${s[0]}/${s[1]}';
+}
+
+/// Retrouve un tableau d'après ce qu'on a collé : adresse, lien court pin.it, ou « pseudo/nom du tableau ».
+Future<String?> findBoard(String text, {http.Client? client}) async {
+  final t = text.trim();
+  var url = linkIn(t);
+  if (url == null) {
+    final bare = RegExp(r'((?:[a-z]+\.)?pinterest\.[a-z.]+|pin\.it)/\S+').firstMatch(t)?[0];
+    if (bare == null) {
+      final m = RegExp(r'^@?([^\s/@]+)/([^/]+?)/?$').firstMatch(t);
+      return m == null ? null : '${m[1]}/${m[2]!.trim().toLowerCase().replaceAll(RegExp(r'\s+'), '-')}';
+    }
+    url = 'https://$bare';
+  }
+  final c = client ?? http.Client();
+  try {
+    for (var hop = 0; hop < 7; hop++) {
+      final b = boardPath(url!);
+      if (b != null) return b;
+      final at = Uri.parse(url);
+      if (!RegExp(r'(^|\.)(pin\.it|pinterest(\.[a-z]+)+)$').hasMatch(at.host)) return null;
+      final q = http.Request('GET', at)
+        ..followRedirects = false
+        ..headers.addAll(_agent);
+      final r = await http.Response.fromStream(await c.send(q).timeout(const Duration(seconds: 20)));
+      final to = r.headers['location'];
+      if (to != null) {
+        final web = to.startsWith('http') || to.startsWith('/') ? to : linkIn(Uri.decodeFull(to));
+        if (web == null) return null;
+        url = at.resolve(web).toString();
+        continue;
+      }
+      // pas de redirection : l'adresse est écrite dans la page
+      final html = utf8.decode(r.bodyBytes, allowMalformed: true);
+      for (final m in RegExp('(?:og:url|canonical)["\'][^>]*?(?:content|href)=["\']([^"\']+)|(?:content|href)=["\'](https?://[^"\']+)["\'][^>]*?(?:og:url|canonical)').allMatches(html)) {
+        final b = boardPath(m[1] ?? m[2] ?? '');
+        if (b != null) return b;
+      }
+      return null;
+    }
+    return null;
+  } finally {
+    if (client == null) c.close();
+  }
+}
+
+/// Les dernières épingles d'un tableau public (numéro, image), la plus récente d'abord.
+Future<List<(String, String)>> fetchBoard(String board, {http.Client? client}) async {
+  final c = client ?? http.Client();
+  final path = board.split('/').map(Uri.encodeComponent).join('/');
+  Future<http.Response> get(String u) => c.get(Uri.parse(u), headers: _agent).timeout(const Duration(seconds: 25));
+  try {
+    final r = await get('https://widgets.pinterest.com/v3/pidgets/boards/$path/pins/');
+    if (r.statusCode == 200) {
+      final j = jsonDecode(utf8.decode(r.bodyBytes, allowMalformed: true));
+      final pins = j is Map && j['data'] is Map ? (j['data'] as Map)['pins'] : null;
+      if (pins is List) {
+        return [
+          for (final p in pins)
+            if (p is Map && p['images'] is Map)
+              if ((p['images'] as Map)['564x'] ?? (p['images'] as Map)['236x'] case {'url': final String u}) ('${p['id']}', u),
+        ];
+      }
+    }
+    // l'autre porte d'entrée : le flux du tableau
+    final f = await get('https://www.pinterest.com/$path.rss');
+    if (f.statusCode == 404) throw BoardMissing();
+    if (f.statusCode != 200) throw http.ClientException('tableau : ${f.statusCode}');
+    final out = <(String, String)>[];
+    for (final m in RegExp(r'<item>.*?</item>', dotAll: true).allMatches(utf8.decode(f.bodyBytes, allowMalformed: true))) {
+      final id = RegExp(r'/pin/(\d+)').firstMatch(m[0]!)?[1], u = RegExp(r'https://i\.pinimg\.com/[^"&\s<]+').firstMatch(m[0]!)?[0];
+      if (id != null && u != null) out.add((id, u));
+    }
+    return out;
   } finally {
     if (client == null) c.close();
   }

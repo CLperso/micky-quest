@@ -6,3 +6,5 @@ Future<void> writeBac(String name, Uint8List b) async {}
 Future<void> removeBac(String name) async {}
 Future<Map<String, Uint8List>> readInbox() async => {};
 Future<void> removeInbox(String name) async {}
+Future<String> readNote(String name) async => '';
+Future<void> writeNote(String name, String t) async {}

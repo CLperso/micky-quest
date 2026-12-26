@@ -21,6 +21,7 @@ import 'package:carnet_micky/pages/cover.dart';
 import 'package:carnet_micky/pages/free.dart';
 import 'package:carnet_micky/pages/shelf.dart';
 import 'package:carnet_micky/store.dart';
+import 'package:carnet_micky/tissus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -526,7 +527,100 @@ void main() {
     await store.flush();
   });
 
-  testWidgets('le carnet couture : bac, mélange, décalque, silhouettes et tissus', (tester) async {
+  test('un tableau Pinterest se retrouve d’après son lien', () async {
+    expect(boardPath('https://fr.pinterest.com/charlotte/couture-%C3%A9t%C3%A9/?invite_code=1'), 'charlotte/couture-été');
+    expect(boardPath('https://www.pinterest.co.uk/a_b/robes/manches/'), 'a_b/robes');
+    for (final u in ['https://www.pinterest.com/pin/123/', 'https://www.pinterest.com/charlotte/', 'https://www.pinterest.com/charlotte/_saved/', 'https://exemple.fr/a/b']) {
+      expect(boardPath(u), isNull);
+    }
+    expect(await findBoard('@charlotte/Mes Trousses'), 'charlotte/mes-trousses');
+    final hops = MockClient((r) async => switch (r.url.host) {
+          'pin.it' => http.Response('', 302, headers: {'location': 'https://api.pinterest.com/url_shortener/x/redirect/'}),
+          'api.pinterest.com' => http.Response('', 302, headers: {'location': 'https://www.pinterest.com/charlotte/couture/?invite_code=z'}),
+          _ => http.Response('', 404),
+        });
+    expect(await findBoard('Regarde mon tableau https://pin.it/abc', client: hops), 'charlotte/couture');
+    expect(() => fetchBoard('a/b', client: MockClient((_) async => http.Response('non', 404))), throwsA(isA<BoardMissing>()));
+    final rss = MockClient((r) async => r.url.path.endsWith('.rss')
+        ? http.Response('<item><link>https://www.pinterest.com/pin/77/</link><description>&lt;img src="https://i.pinimg.com/236x/a/b.jpg"&gt;</description></item>', 200)
+        : http.Response('', 500));
+    expect(await fetchBoard('a/b', client: rss), [('77', 'https://i.pinimg.com/236x/a/b.jpg')]);
+  });
+
+  testWidgets('les épingles d’un tableau arrivent une seule fois', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('board');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), (_) async => dir.path);
+    await tester.runAsync(() async {
+      final pic = await photo(300, 400, const Color(0xFF99AA88));
+      var ids = ['2', '1'];
+      final c = MockClient((r) async => r.url.host == 'i.pinimg.com'
+          ? http.Response.bytes(pic, 200, headers: {'content-type': 'image/png'})
+          : http.Response(jsonEncode({
+              'data': {
+                'pins': [for (final i in ids) {'id': i, 'images': {'564x': {'url': 'https://i.pinimg.com/564x/$i.jpg'}}}]
+              }
+            }), 200));
+      final bac = Bac();
+      await bac.syncBoards(['a/b'], every: 0, client: c);
+      expect([for (final i in bac.items) i.id.split('-p').last], ['2', '1']); // la plus récente d'abord
+      await bac.remove(bac.items.first);
+      ids = ['3', '2', '1'];
+      await bac.syncBoards(['a/b'], every: 0, client: c);
+      expect([for (final i in bac.items) i.id.split('-p').last], ['3', '1']); // l'enlevée ne revient pas
+      expect(bac.boardNote, '');
+      final again = Bac(); // après un redémarrage
+      await again.syncBoards(['a/b'], every: 0, client: c);
+      expect(again.items.length, 2);
+    });
+    dir.deleteSync(recursive: true);
+  });
+
+  test('un tissu composé s’écrit en une ligne, et suit mes réglages', () async {
+    final c = Cloth(base: 'lin', color: 0xFF112233, pat: 'pois', patColor: 0xFF445566, patScale: .5, opacity: .4);
+    final d = Cloth.of(c.id);
+    expect((d.base, d.color, d.pat, d.patColor, d.patScale, d.opacity, d.sheer), ('lin', 0xFF112233, 'pois', 0xFF445566, .5, .4, true));
+    expect(Cloth.of('fab-x').plainPhoto, isTrue);
+    expect(Fabric.fromJson(Fabric(tex: c.id).toJson()).look, c.id);
+    expect(Notebook.fromJson(Notebook(title: 'x', board: 'a/b').toJson()).board, 'a/b');
+    for (final (k, _) in textures) {
+      expect(File('assets/tissus/$k.webp').existsSync(), isTrue, reason: k);
+    }
+    for (final (k, _) in patterns) {
+      expect(File('assets/tissus/m_$k.webp').existsSync(), isTrue, reason: k);
+    }
+    for (final f in readyFabrics) {
+      final k = Cloth.of(f.look);
+      expect(textures.any((t) => t.$1 == k.base) && (k.pat.isEmpty || patterns.any((t) => t.$1 == k.pat)), isTrue, reason: f.name);
+    }
+  });
+
+  testWidgets('verser, régler en direct, superposer un voile, vider', (tester) async {
+    await tester.runAsync(() async {
+      final store = Store();
+      await store.load();
+      final desk = Desk();
+      const at = Offset(300, 400);
+      store.ink('free:z').strokes.add(loop(at, 100));
+      final fills = store.ink('free:z').fills;
+      desk.pour(readyFabrics.firstWhere((f) => f.id == 'std-lin'));
+      expect(await pourAt(store, desk, 'free:z', at), isTrue);
+      desk.retouch(store, (f) => f.tex = (Cloth.of(f.look).copy()..pat = 'vichy').id);
+      expect(Cloth.of(fills.single.tex).pat, 'vichy');
+      expect(readyFabrics.firstWhere((f) => f.id == 'std-lin').look, isNot(contains('vichy'))); // l'original ne bouge pas
+      desk.pour(readyFabrics.firstWhere((f) => f.id == 'std-tulle'));
+      await pourAt(store, desk, 'free:z', at);
+      expect(fills.length, 2); // le tulle se pose par-dessus
+      desk.pour(readyFabrics.firstWhere((f) => f.id == 'std-cuir'));
+      await pourAt(store, desk, 'free:z', at);
+      expect(fills.length, 1);
+      desk.pour(null);
+      await pourAt(store, desk, 'free:z', at);
+      expect(fills, isEmpty);
+      await store.flush();
+    });
+  });
+
+  testWidgets('le carnet couture : les pages, et les tiroirs à côté', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1400, 1000));
     final dir = Directory.systemTemp.createTempSync('bac');
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), (_) async => dir.path);
@@ -544,7 +638,7 @@ void main() {
       File('${dir.path}/bac_inbox/1_0.img').writeAsBytesSync(await photo(200, 200, const Color(0xFF333333)));
       await Bac.it.sweep();
       expect(Directory('${dir.path}/bac_inbox').listSync(), isEmpty);
-      final f = Fabric(name: 'Vichy', size: '50 × 50');
+      final f = Fabric(name: 'Nappe', size: '50 × 50');
       await store.addImage(encodeImage((await lighten(await photo(60, 60, const Color(0xFFBB6644)), 60)).$1), as: f.img);
       await store.touchFabric(f);
     });
@@ -554,26 +648,42 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.descendant(of: find.byType(Shelf), matching: find.text('Couture')));
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.byType(BacPage), findsOneWidget);
-    expect(find.byType(BacPic), findsNWidgets(4));
-    expect(Directory('${dir.path}/bac').listSync().length, 4); // rangées sur l'appareil
-    await tester.tap(find.text('Mélanger'));
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(find.byType(BacPic), findsNWidgets(6));
-    // croquer : une page avec les deux photos et six cases
-    await tester.runAsync(() async {
-      await tester.tap(find.text('Croquer'));
-      await Future<void>.delayed(const Duration(seconds: 1));
-    });
-    await tester.pump(const Duration(milliseconds: 300));
-    final mix = store.nbPages('couture').single;
-    expect(store.pageDecos('free:${mix.id}').length, 8);
-    // décalquer
-    await tester.tap(find.byTooltip('Utiliser'));
-    await tester.pump(const Duration(milliseconds: 300));
+    // on arrive sur ses pages, sans page à part pour les photos ou les tissus
+    expect(find.byType(NextPage), findsNWidgets(2));
+    expect(find.byType(PhotoDrawer), findsNothing);
+    await tester.tap(find.byType(NextPage).first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(store.nbPages('couture').length, 1);
+    final page = 'free:${store.nbPages('couture').single.id}';
+    // tiroir Inspirations, à côté de la page
+    await tester.tap(find.byTooltip('Inspirations'));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.descendant(of: find.byType(PhotoDrawer), matching: find.byType(BacPic)), findsNWidgets(4));
+    expect(find.text('Relier un tableau Pinterest'), findsOneWidget);
+    // coller sur la page ouverte
     await tester.tap(find.byType(BacPic).first);
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('Détourer'), findsOneWidget);
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Coller'));
+      await Future<void>.delayed(const Duration(seconds: 1));
+    });
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(store.pageDecos(page).single.type, 'image');
+    expect(find.byType(PhotoDrawer), findsOneWidget);
+    // tirer une photo jusqu'à la page
+    await tester.runAsync(() async {
+      final g = await tester.startGesture(tester.getCenter(find.byType(BacPic).last));
+      await g.moveBy(const Offset(-60, 0));
+      await tester.pump();
+      await g.moveTo(const Offset(300, 500));
+      await tester.pump();
+      await g.up();
+      await Future<void>.delayed(const Duration(seconds: 1));
+    });
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(store.pageDecos(page).length, 2);
+    // décalquer
     await tester.runAsync(() async {
       await tester.tap(find.text('Décalquer'));
       await Future<void>.delayed(const Duration(seconds: 1));
@@ -581,43 +691,62 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.byType(CouturePanel), findsOneWidget);
-    final traced = store.nbPages('couture').last;
-    expect(store.guide('free:${traced.id}')!.type, 'image');
+    expect(store.nbPages('couture').length, 1);
+    expect(store.guide(page)!.type, 'image');
     expect(find.text('Rotation'), findsOneWidget);
-    // silhouette
+    // silhouettes : femme et homme, largeur réglable
     await tester.tap(find.byTooltip('Silhouette'));
     await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.text('Dos'));
+    expect(find.text('Dos'), findsNWidgets(2));
+    await tester.tap(find.text('Dos').first);
     await tester.pump(const Duration(milliseconds: 300));
-    expect(store.guide('free:${traced.id}#sil')!.motif, 'dos');
-    await tester.tap(find.byTooltip('Calques'));
-    await tester.pump(const Duration(milliseconds: 300));
+    expect(store.guide('$page#sil')!.motif, 'dos');
     expect(find.text('Largeur'), findsOneWidget);
-    // tissu : le pot de peinture prend le tissu touché
+    // tissus : le pot de peinture prend le tissu touché, et ses réglages s'ouvrent
     await tester.tap(find.byTooltip('Tissus'));
     await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.text('Vichy · 50 × 50'));
+    await tester.tap(find.text('Lin naturel'));
     await tester.pump(const Duration(milliseconds: 300));
-    expect(Desk.main!.tool, 'pot');
-    expect(Desk.main!.fabric, store.activeFabrics.single.id);
+    expect((Desk.main!.tool, Desk.main!.fabric), ('pot', 'std-lin'));
+    await tester.tap(find.text('Motif'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Pois').first);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(Cloth.of(Desk.main!.look!.look).pat, 'pois');
+    await tester.tap(find.text('Transparence').first);
+    await tester.pump(const Duration(milliseconds: 300));
+    final before = store.activeFabrics.length;
+    await tester.tap(find.text('Garder'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(store.activeFabrics.length, before + 1);
     await tester.tap(find.byTooltip('Miroir'));
     await tester.pump(const Duration(milliseconds: 300));
     expect(Desk.main!.mirror, isTrue);
-    // la page des tissus
+    // le tiroir reste ouvert en quittant le stylet ; la bande montre les pages
     await tester.tap(find.byTooltip('Utiliser'));
     await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.text('Tissus').first);
+    expect(find.byType(FabricDrawer), findsOneWidget);
+    expect(find.byType(PageStrip), findsOneWidget);
+    await tester.tap(find.byTooltip('Page suivante'));
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.byType(FabricPage), findsOneWidget);
     expect(tester.takeException(), isNull);
+    // en portrait : une page à la fois, le tiroir dessous
+    await tester.binding.setSurfaceSize(const Size(800, 1240));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(FabricDrawer), findsOneWidget);
+    await tester.tap(find.byTooltip('Inspirations'));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(tester.takeException(), isNull);
+    await tester.binding.setSurfaceSize(const Size(1400, 1000));
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 1));
     Bac.it.items.clear();
     Tex.source = null;
+    Desk.main!.mirror = false;
   });
 
   testWidgets('les silhouettes se dessinent', (tester) async {
-    await tester.pumpWidget(MaterialApp(home: Wrap(children: [for (final (k, _) in silhouettes) CustomPaint(size: const Size(120, 140), painter: SilhouettePainter(k, Pal.automne))])));
+    await tester.pumpWidget(MaterialApp(home: Wrap(children: [for (final (k, _, _) in silhouettes) CustomPaint(size: const Size(120, 140), painter: SilhouettePainter(k, Pal.automne))])));
     expect(tester.takeException(), isNull);
   });
 }

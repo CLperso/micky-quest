@@ -868,7 +868,7 @@ class Store extends ChangeNotifier {
   }
 
   Future<void> moveFree(FreePage p, int dir) async {
-    final l = activeFree;
+    final l = nbPages(p.nb);
     final i = l.indexOf(p);
     final j = i + dir;
     if (i < 0 || j < 0 || j >= l.length) return;

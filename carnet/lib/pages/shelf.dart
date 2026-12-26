@@ -13,7 +13,7 @@ const _libTexts = [
   ('lib.title', 'Titre', 'Mes carnets'),
 ];
 
-const _kinds = {'agenda': 'agenda (jour, semaine, mois, futur)', 'journal': 'journal (une double page par jour)', 'pages': 'carnet de pages libres', 'atelier': 'carnet de création (inspirations, pages, tissus)'};
+const _kinds = {'agenda': 'agenda (jour, semaine, mois, futur)', 'journal': 'journal (une double page par jour)', 'pages': 'carnet de pages libres', 'atelier': 'carnet de création (photos et tissus à côté des pages)'};
 
 /// La page où vivent la déco et l'encre de la couverture d'un carnet.
 String coverKey(String nb) => nb == 'agenda' ? 'cover' : 'cover:$nb';
@@ -296,7 +296,7 @@ class NotebookDetail extends StatelessWidget {
             padding: const EdgeInsets.only(top: 10),
             child: SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: Text('Carnet de création : inspirations, silhouettes et tissus', style: body(13.5, pal.ink, w: FontWeight.w800)),
+              title: Text('Carnet de création : photos, silhouettes et tissus', style: body(13.5, pal.ink, w: FontWeight.w800)),
               value: n.kind == 'atelier',
               onChanged: (v) async {
                 n.kind = v ? 'atelier' : 'pages';

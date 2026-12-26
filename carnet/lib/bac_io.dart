@@ -33,3 +33,11 @@ Future<void> removeInbox(String name) async {
   final f = File('${(await _dir('bac_inbox')).path}/$name');
   if (await f.exists()) await f.delete();
 }
+
+/// Une petite note gardée sur l'appareil (épingles déjà reçues).
+Future<String> readNote(String name) async {
+  final f = File('${(await _dir('bac_notes')).path}/$name');
+  return await f.exists() ? f.readAsString() : '';
+}
+
+Future<void> writeNote(String name, String t) async => File('${(await _dir('bac_notes')).path}/$name').writeAsString(t, flush: true);
