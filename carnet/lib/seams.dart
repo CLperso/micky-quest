@@ -201,7 +201,7 @@ void drawSeam(Canvas canvas, String kind, Path line, Offset start, double w, Col
 
       for (var i = 0; i < n; i++) {
         final arc = [for (var k = 0; k <= 14; k++) side(s * (i + .5) - cos(pi * k / 14) * s * .5, o0 + q * .22 + sin(pi * k / 14) * q * .72)];
-        body.addPolygon([side(s * i, o0), ...arc, side(s * (i + 1), o0)], true);
+        body.addPolygon([side(s * (i + 1), o0), ...arc.reversed, side(s * i, o0)], true); // dans le même sens que le reste : aucun jour entre les deux
         edges.addPolygon([side(s * i, o0), ...arc, side(s * (i + 1), o0)], false);
         flower(s * (i + .5), o0 + q * .46, 1);
         for (final a in [.22, .5, .78]) {
@@ -229,7 +229,7 @@ void drawSeam(Canvas canvas, String kind, Path line, Offset start, double w, Col
       }
     case 'volant':
       // les plis grandissent moins vite que la hauteur : une jupe garde beaucoup de plis
-      final (n, s) = fit(max(4, 3.6 * sqrt(w)));
+      final (n, s) = fit(max(4, min(3.6 * sqrt(w), max(16, len / 7))));
       final t = max(.9, min(1.8, w * .038));
       final amp = min(w * .1, s * .17);
       double hem(double d) => w - amp + amp * sin(2 * pi * d / s - pi / 2);
@@ -239,28 +239,37 @@ void drawSeam(Canvas canvas, String kind, Path line, Offset start, double w, Col
           for (final d in steps(0, len, s / 12)) side(len - d, hem(len - d)),
         ], true);
       canvas.drawPath(shape, Paint()..color = c);
-      final shade = Path(), glow = Path(), folds = Path(), gathers = Path();
-      Path wedge(double d, double from, double half) => Path()..addPolygon([side(d, from), side(d + half, w * 1.1), side(d - half, w * 1.1)], true);
+      final wide = Path(), shade = Path(), glow = Path(), folds = Path(), gathers = Path();
+      final tall = w > 60;
+      Path wedge(double d, double from, double half, [double lean = 0]) =>
+          Path()..addPolygon([side(d, from), side(d + half + lean, w * 1.1), side(d - half + lean, w * 1.1)], true);
+      // un pli souple, de [from] à [to]
+      Path fold(double d, double from, double to, double bow) =>
+          poly([for (var k = 0; k <= 10; k++) side(d + bow * sin(pi * k / 10), from + (to - from) * k / 10)]);
       for (var i = 0; i <= n; i++) {
-        // le creux de chaque pli, puis sa lumière
-        final d = s * i;
-        shade.addPath(wedge(d, 0, s * .22), Offset.zero);
-        if (i < n) glow.addPath(wedge(d + s * .5, w * .15, s * .1), Offset.zero);
-        if (i > 0 && i < n) folds.addPath(poly([side(d, w * .04), side(d + s * .03, w * .4), side(d - s * .02, w * const [.8, .6, .7][i % 3])]), Offset.zero);
+        final d = s * i, r = sin(i * 2.7 + 1), q = cos(i * 4.1); // chaque pli un peu différent
+        wide.addPath(wedge(d, 0, s * (.26 + .05 * r)), Offset.zero);
+        shade.addPath(wedge(d, w * (tall ? .12 + .1 * q.abs() : 0), s * .12, s * .03 * q), Offset.zero);
+        if (i < n) glow.addPath(wedge(d + s * (.5 + .06 * r), w * (.15 + .1 * q.abs()), s * (.09 + .03 * r)), Offset.zero);
+        if (i > 0 && i < n) {
+          // du creux de l'ourlet vers le haut
+          folds.addPath(fold(d, w - amp * 2, w * (tall ? .34 + .2 * r : .15), s * .05 * q), Offset.zero);
+        }
         if (i < n) {
-          for (final (a, l) in [(.45, 1.0), if (w > 60) (.22, .6), if (w > 60) (.74, .75)]) {
-            final deep = min(w * .26, 34) * l;
-            gathers.addPath(poly([side(d + s * a, min(w * .03, 3)), side(d + s * (a + .02), deep)]), Offset.zero);
+          for (final (a, l) in [(.45, 1.0), if (tall) (.12, .7), if (tall) (.28, .45), if (tall) (.76, .85)]) {
+            final deep = min(w * .26, tall ? 24 + w * .06 : 34) * l * (1 + .3 * q);
+            gathers.addPath(fold(d + s * a, min(w * .03, 2), deep, s * .03 * r), Offset.zero);
           }
         }
       }
       canvas.save();
       canvas.clipPath(shape);
-      canvas.drawPath(shade, Paint()..color = ink.withValues(alpha: .15));
-      canvas.drawPath(glow, Paint()..color = const Color(0x55FFFFFF));
+      canvas.drawPath(wide, Paint()..color = ink.withValues(alpha: .09));
+      canvas.drawPath(shade, Paint()..color = ink.withValues(alpha: .1));
+      canvas.drawPath(glow, Paint()..color = const Color(0x4DFFFFFF));
       canvas.restore();
-      canvas.drawPath(folds, pen(dark, t * .8));
-      canvas.drawPath(gathers, pen(dark, t * .7));
+      canvas.drawPath(folds, pen(dark, t * .75));
+      canvas.drawPath(gathers, pen(dark, t * .65));
       canvas.drawPath(shape, pen(dark, t));
     case 'frange':
       final (n, s) = fit(max(1.6, min(3.6, w * .11)));

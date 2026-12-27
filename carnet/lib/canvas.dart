@@ -79,7 +79,6 @@ class Desk extends ChangeNotifier {
       s.width = drop.abs();
       invalidateStroke(s);
     }
-    _widths[t.$2.first.tool] = drop.abs();
     notifyListeners();
   }
 
@@ -293,11 +292,16 @@ class Desk extends ChangeNotifier {
     notifyListeners();
   }
 
-  double widthOf(String nib) => _widths[nib] ?? nibOf(nib).width;
+  double widthOf(String nib) {
+    final t = trim?.$2.first;
+    if (t != null && t.tool == nib) return t.width; // le réglage montre la pièce qu'on étire
+    return _widths[nib] ?? nibOf(nib).width;
+  }
+
   void setWidth(String nib, double w) {
     final t = trim?.$2.first;
-    if (t != null && t.tool == nib && t.width > 0) return stretch(t.drop.sign * w, t.flare * w / t.width);
     _widths[nib] = w;
+    if (t != null && t.tool == nib && t.width > 0) return stretch(t.drop.sign * w, t.flare * w / t.width);
     notifyListeners();
   }
 
