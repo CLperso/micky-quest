@@ -81,7 +81,7 @@ import 'dart:ui' show Offset;
 /// Une droite de [a] à [b], mise d'aplomb si elle est presque horizontale ou verticale.
 List<Offset> straight(Offset a, Offset b) {
   final d = b - a;
-  const near = .07; // 4°
+  const near = .09; // 5°
   if (d.dy.abs() < d.dx.abs() * near) b = Offset(b.dx, a.dy);
   if (d.dx.abs() < d.dy.abs() * near) b = Offset(a.dx, b.dy);
   final n = max(2, ((b - a).distance / 4).ceil());

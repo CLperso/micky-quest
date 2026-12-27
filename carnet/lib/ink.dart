@@ -1073,7 +1073,6 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
   Offset _still = Offset.zero;
   String _snap = ''; // le trait vient d'être redressé : line, oval, curve
   Future<void>? _shaping; // on cherche la forme où il a commencé
-  Offset _seekFrom = Offset.zero;
   bool _converting = false;
 
   @override
@@ -1247,12 +1246,11 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
     _tail.clear();
     _snap = '';
     _shaping = null;
-    _seekFrom = pos;
     if (desk.inside) _seek(store, pos);
     _add(e);
   }
 
-  /// Cherche la forme où le trait commence. Parti du contour, ou juste à côté, on essaie encore un peu plus loin.
+  /// Cherche la forme où le trait commence. Parti du contour ou de dehors, il est retenu par la première où il entre.
   void _seek(Store store, Offset at) {
     final me = _cur!;
     _shaping = shapeAt(store, widget.pageKey, at).then((f) {
@@ -1383,7 +1381,7 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
     }
     if (_cur != null) {
       _add(e);
-      if (desk.inside && _cur!.clip == null && _shaping == null && (pos - _seekFrom).distance < 22) _seek(store, pos);
+      if (desk.inside && _cur!.clip == null && _shaping == null) _seek(store, pos);
     }
   }
 
@@ -1655,10 +1653,10 @@ class PenBar extends StatelessWidget {
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 140),
             transform: Matrix4.translationValues(0, on ? -8 : 0, 0),
-            padding: const EdgeInsets.symmetric(horizontal: 3),
+            padding: EdgeInsets.symmetric(horizontal: atelier ? 1.5 : 3),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               CustomPaint(size: const Size(24, 46), painter: _NibIcon(n.id, Color(desk.penColor), pal.line)),
-              Text(n.name, style: body(9.5, on ? pal.ink : pal.soft, w: FontWeight.w800)),
+              Text(atelier ? const {'bille': 'Bille', 'gel': 'Gel'}[n.id] ?? n.name : n.name, style: body(9.5, on ? pal.ink : pal.soft, w: FontWeight.w800)),
             ]),
           ),
         ),
@@ -1673,7 +1671,7 @@ class PenBar extends StatelessWidget {
           borderRadius: BorderRadius.circular(12),
           onTap: onTap ?? () => desk.setTool(id),
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+            padding: EdgeInsets.symmetric(horizontal: atelier ? 4 : 7, vertical: 5),
             decoration: BoxDecoration(color: on ? pal.tint : Colors.transparent, borderRadius: BorderRadius.circular(12)),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               Icon(icon, size: 21, color: pal.ink),
@@ -1887,7 +1885,7 @@ class PenBar extends StatelessWidget {
                     ),
                 ]),
                 const SizedBox(height: 10),
-                Text('Tracez une ligne : elle devient la finition. Dentelle, volant et franges pendent sous un trait tracé vers la droite ; vers la gauche, ils se dressent au-dessus.', style: body(11.5, pal.soft)),
+                Text('Trace une ligne : elle devient la finition. Dentelle, volant et franges pendent sous un trait tracé vers la droite ; vers la gauche, ils se dressent au-dessus.', style: body(11.5, pal.soft)),
               ]),
             ),
           ),
