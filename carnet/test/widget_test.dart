@@ -23,6 +23,7 @@ import 'package:carnet_micky/pages/cover.dart';
 import 'package:carnet_micky/pages/free.dart';
 import 'package:carnet_micky/pages/shelf.dart';
 import 'package:carnet_micky/store.dart';
+import 'package:carnet_micky/pages/suivi.dart';
 import 'package:carnet_micky/seams.dart';
 import 'package:carnet_micky/tidy.dart';
 import 'package:carnet_micky/tissus.dart';
@@ -113,10 +114,28 @@ void main() {
     expect(find.byTooltip('Choisir un mois'), findsOneWidget);
     await tester.binding.setSurfaceSize(const Size(1400, 1000));
     await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.byTooltip('Autres vues'));
+    // l'onglet Suivi : on répond d'un toucher, le graphique suit, un second toucher retire la réponse
+    await tester.tap(find.text('Suivi').first);
     await tester.pumpAndSettle(const Duration(milliseconds: 100));
-    await tester.tap(find.text('Suivis').last);
-    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Ma journée'), findsOneWidget);
+    expect(find.text('rien encore'), findsNWidgets(6));
+    await tester.tap(find.byKey(const ValueKey('a-mood-3')));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+    expect(find.text('rien encore'), findsNWidgets(5));
+    expect(find.text('bien'), findsNWidgets(2)); // la réponse, et le résumé
+    await tester.tap(find.byKey(const ValueKey('a-mood-3')));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+    expect(find.text('rien encore'), findsNWidgets(6));
+    for (final v in ['Mois', 'Année', 'Semaine']) {
+      await tester.tap(find.text(v).last);
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      expect(find.text({'Mois': 'Mon mois', 'Année': 'Mon année', 'Semaine': 'Ma semaine'}[v]!), findsOneWidget);
+    }
+    await tester.tap(find.text('choisir mes suivis'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+    expect(find.text('Mes suivis'), findsOneWidget);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
     await tester.tap(find.byTooltip('Mon style'));
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('Mon style'), findsWidgets);
@@ -915,6 +934,60 @@ void main() {
       expect(listEquals(again.strokes.last.clip!.runs, f.runs), isTrue);
       p = await look([again.strokes.last]);
       expect((at(p, 170, 150) > 0, at(p, 240, 150)), (true, 0));
+    });
+  });
+
+  testWidgets('le suivi garde les anciennes réponses et calcule seul', (tester) async {
+    await tester.runAsync(() async {
+      final store = Store();
+      await store.load();
+      expect([for (final t in store.activeTrackers) t.id], ['mood', 'energy', 'sleep', 'work', 'move', 'create']);
+      Tracker t(String id) => store.trackers[id]!;
+      expect(t('water').active, isFalse); // gardé dans la liste, avec ses réponses
+      expect(t('h:h-kannada').active, isFalse);
+      final day = DateTime(2026, 12, 23); // mercredi
+      String k(int d) => dayKey(DateTime(2026, 12, d));
+      await store.setHabitAnswer(k(21), 'h-kannada', true);
+      await store.setTval(k(22), 'h:h-kannada', false);
+      expect((store.answer(k(21), t('h:h-kannada')), store.answer(k(22), t('h:h-kannada')), store.answer(k(23), t('h:h-kannada'))), (1, 0, null));
+      for (final (d, v) in const [(21, 420), (22, 300), (23, 480), (2, 540)]) {
+        await store.setTval(k(d), 'sleep', v);
+      }
+      var s = TrackStats.of(store, t('sleep'), day, Span.week);
+      expect(s.values.take(4), [420, 300, 480, null]);
+      expect((s.values.length, s.summary(t('sleep'), Span.week)), (7, '6 h 40 par nuit'));
+      s = TrackStats.of(store, t('sleep'), day, Span.month);
+      expect((s.values.length, s.values[1], s.values[20]), (31, 540, 420));
+      s = TrackStats.of(store, t('sleep'), day, Span.year);
+      expect((s.days.length, s.days.last), (365, DateTime(2026, 12, 31)));
+      expect((s.months(t('sleep'))[10], s.months(t('sleep'))[11]), (null, 435));
+      expect(TrackStats.of(store, t('sleep'), DateTime(2028, 3, 1), Span.year).days.length, 366);
+      // pas de travail : c'est une réponse ; ne rien dire n'en est pas une
+      expect(store.answer(k(21), t('work')), isNull);
+      await store.setTval(k(21), 'work', 0);
+      expect(store.answer(k(21), t('work')), 0);
+      await store.clearTval(k(21), 'work');
+      expect(store.answer(k(21), t('work')), isNull);
+      await store.setTval(k(21), 'mood', 5);
+      await store.setTval(k(22), 'mood', 2);
+      await store.setTval(k(21), 'move', true);
+      await store.setTval(k(21), 'period', 2);
+      expect(TrackStats.of(store, t('move'), day, Span.week).summary(t('move'), Span.week), '1 jour sur 7');
+      expect([for (final o in quickAnswers(store, t('work'))) o.$1], [0, 60, 120, 180, 240]);
+      expect([for (final o in quickAnswers(store, t('water'))) o.$1], [0, 2, 4, 6, 8]);
+      // chaque sorte de suivi se dessine sur chaque période, et un toucher retrouve le bon jour
+      for (final x in store.allTrackers) {
+        for (final sp in Span.values) {
+          final p = ChartPainter(t: x, stats: TrackStats.of(store, x, day, sp), span: sp, color: trackColor(x, Pal.rose), pal: Pal.rose, goal: store.goalOf(x).toDouble(), day: day);
+          final rec = ui.PictureRecorder();
+          p.paint(Canvas(rec), Size(532, p.height));
+          rec.endRecording();
+        }
+      }
+      ChartPainter p(String id, Span sp) => ChartPainter(t: t(id), stats: TrackStats.of(store, t(id), day, sp), span: sp, color: Colors.black, pal: Pal.rose, goal: 1, day: day);
+      expect(p('move', Span.month).dayAt(const Offset(532 / 7 * 1.5, 12), const Size(532, 130)), DateTime(2026, 12, 1)); // un mardi
+      expect(p('sleep', Span.week).dayAt(const Offset(520, 50), const Size(532, 118)), DateTime(2026, 12, 27));
+      expect(p('mood', Span.year).dayAt(const Offset(30, 11 * 16 + 5), const Size(532, 218)), DateTime(2026, 12, 1));
     });
   });
 

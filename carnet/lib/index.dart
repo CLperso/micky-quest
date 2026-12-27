@@ -37,6 +37,8 @@ class _DayStripState extends State<DayStrip> {
   List<DateTime> _list(Store store) {
     final t = dateOnly(DateTime.now());
     DateTime plus(int i) => DateTime(t.year, t.month, t.day + i);
+    // au-delà d'aujourd'hui, il n'y a rien à répondre
+    if (widget.pagePrefix == 'suivi') return [for (var i = -back; i <= 0; i++) plus(i), if (widget.day.isAfter(t)) widget.day];
     if (!isJournalPage('${widget.pagePrefix}:')) return [for (var i = -back; i <= ahead; i++) plus(i)];
     final past = <String>{...store.writtenDays(widget.pagePrefix), dayKey(widget.day)}.map(parseDay).where((d) => d.isBefore(t)).toList()..sort();
     return [...past, for (var i = 0; i <= ahead; i++) plus(i)];
@@ -162,7 +164,13 @@ class _DayStripState extends State<DayStrip> {
                         boxShadow: const [BoxShadow(color: Color(0x12000000), blurRadius: 4, offset: Offset(0, 2))],
                       ),
                       padding: const EdgeInsets.fromLTRB(7, 9, 7, 4),
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      child: widget.pagePrefix == 'suivi'
+                          ? Wrap(spacing: 3, runSpacing: 3, children: [
+                              // une pastille par question répondue
+                              for (final t in store.activeTrackers.where((t) => store.answer(k, t) != null).take(9))
+                                Container(width: 7, height: 7, decoration: BoxDecoration(color: Color(t.color), shape: BoxShape.circle)),
+                            ])
+                          : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         for (var j = 0; j < lines; j++)
                           Container(
                             height: 2,
@@ -227,6 +235,8 @@ class _IndexSheetState extends State<_IndexSheet> {
         return 'Inspirations';
       case 'fab':
         return 'Tissus';
+      case 'suivi':
+        return 'Suivi';
       case 'track':
       case 'flowers':
         return 'Suivis · ${p[1]}';
