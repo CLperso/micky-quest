@@ -180,6 +180,20 @@ Future<int?> _askExact(BuildContext context, Tracker t, int from, Color col, int
 // =====================================================================
 // Page de droite : les graphiques, qui se remplissent tout seuls
 // =====================================================================
+/// Sur un téléphone, la page entière est réduite : son contenu est agrandi pour rester lisible et facile à toucher.
+class Larger extends StatelessWidget {
+  final Widget child;
+  const Larger({super.key, required this.child});
+  @override
+  Widget build(BuildContext context) {
+    final k = MediaQuery.sizeOf(context).width < 600 ? 1.42 : 1.0;
+    if (k == 1) return child;
+    return LayoutBuilder(
+      builder: (context, box) => FittedBox(fit: BoxFit.fill, child: SizedBox(width: box.maxWidth / k, height: box.maxHeight / k, child: child)),
+    );
+  }
+}
+
 enum Span { week, month, year }
 
 /// Ce qu'on sait d'un suivi sur une période.

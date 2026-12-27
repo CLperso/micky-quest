@@ -473,9 +473,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         // les décorations restent d'un jour à l'autre ; les réponses, elles, changent
         return (
           'suivi:L',
-          DayQuestions(key: ValueKey('dq$k'), day: k),
+          Larger(child: DayQuestions(key: ValueKey('dq$k'), day: k)),
           'suivi:R',
-          TrackCharts(day: day, span: span, onSpan: (s) => setState(() => span = s), onDay: (d) => setState(() => day = dateOnly(d))),
+          Larger(child: TrackCharts(day: day, span: span, onSpan: (s) => setState(() => span = s), onDay: (d) => setState(() => day = dateOnly(d)))),
           'Ma journée',
           'Graphiques'
         );
@@ -1025,12 +1025,13 @@ class _Planner extends StatelessWidget {
     final coverColor = open?.kind == 'atelier' ? Color.lerp(Color(open!.color), pal.card, .12)! : coverStyles[store.settings.coverStyle] ?? pal.cover;
     final tabs = pal.tabs;
 
+    final small = MediaQuery.sizeOf(context).width < 480; // les quatre onglets tiennent sur un téléphone
     Widget bookTab(String label, bool on, Color c, VoidCallback f) => GestureDetector(
           onTap: f,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 150),
-            margin: const EdgeInsets.only(right: 5),
-            padding: EdgeInsets.fromLTRB(18, on ? 10 : 6, 18, 8),
+            margin: EdgeInsets.only(right: small ? 3 : 5),
+            padding: EdgeInsets.fromLTRB(small ? 11 : 18, on ? 10 : 6, small ? 11 : 18, 8),
             decoration: BoxDecoration(color: c.withValues(alpha: on ? 1 : 0.75), borderRadius: const BorderRadius.vertical(top: Radius.circular(12))),
             child: Text(label, style: body(12.5, pal.dark ? Colors.white : pal.ink, w: FontWeight.w800)),
           ),
