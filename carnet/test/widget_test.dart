@@ -22,6 +22,8 @@ import 'package:carnet_micky/pages/cover.dart';
 import 'package:carnet_micky/pages/free.dart';
 import 'package:carnet_micky/pages/shelf.dart';
 import 'package:carnet_micky/store.dart';
+import 'package:carnet_micky/seams.dart';
+import 'package:carnet_micky/tidy.dart';
 import 'package:carnet_micky/tissus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -847,6 +849,95 @@ void main() {
     Bac.it.items.clear();
     Tex.source = null;
     Desk.main!.mirror = false;
+  });
+
+  test('un trait gardé immobile se redresse', () {
+    double wob(int i) => 1.6 * math.sin(i * 1.9);
+    // presque horizontal : d'aplomb
+    final (k1, l1) = tidy([for (var i = 0; i <= 40; i++) Offset(50 + i * 5, 100 + i * .2 + wob(i))])!;
+    expect(k1, 'line');
+    expect(l1.every((o) => (o.dy - l1.first.dy).abs() < .01), isTrue);
+    // un rond tremblé
+    final (k2, l2) = tidy([for (var i = 0; i <= 60; i++) Offset(200 + (60 + wob(i)) * math.cos(i * math.pi / 30), 200 + (58 + wob(i)) * math.sin(i * math.pi / 30))])!;
+    expect(k2, 'oval');
+    final r = [for (final o in l2) (o - const Offset(200, 200)).distance];
+    expect(r.reduce(math.max) - r.reduce(math.min), lessThan(4));
+    // un angle droit : deux droites, et un vrai coin
+    final (k3, l3) = tidy([for (var i = 0; i <= 30; i++) Offset(100 + wob(i), 100 + i * 5), for (var i = 1; i <= 30; i++) Offset(100 + i * 5, 250 + wob(i))])!;
+    expect(k3, 'curve');
+    expect(l3.map((o) => (o - const Offset(100, 250)).distance).reduce(math.min), lessThan(5));
+    expect(l3.where((o) => o.dy < 230).every((o) => (o.dx - 100).abs() < 3), isTrue);
+    // une courbe d'emmanchure reste une courbe, sans trembler, et garde ses bouts
+    final raw = [for (var i = 0; i <= 50; i++) Offset(100 + 120 * math.sin(i * math.pi / 100) + wob(i), 100 + i * 3.0)];
+    final (k4, l4) = tidy(raw)!;
+    expect(k4, 'curve');
+    expect((l4.first - raw.first).distance + (l4.last - raw.last).distance, lessThan(.01));
+    final mid = l4.reduce((a, b) => (a.dy - 175).abs() < (b.dy - 175).abs() ? a : b);
+    expect((mid.dx - 184.8).abs(), lessThan(4));
+    expect(tidy([for (var i = 0; i < 9; i++) Offset(i * 3, 0)]), isNull); // trop court
+  });
+
+  testWidgets('un trait reste dans la forme où il commence', (tester) async {
+    final store = Store();
+    await tester.runAsync(() async {
+      await store.load();
+      const page = 'free:dedans';
+      final ink = store.ink(page);
+      final frame = Stroke(color: 0xFF000000, width: 3, tool: 'bille', pts: [
+        for (final o in shapePoints('rect', const Offset(100, 100), const Offset(200, 200)).first) ...[o.dx, o.dy, .5],
+      ]);
+      ink.strokes.add(frame);
+      expect(await shapeAt(store, page, const Offset(400, 400)), isNull); // dehors : libre
+      final f = (await shapeAt(store, page, const Offset(150, 150)))!;
+      expect(identical(await shapeAt(store, page, const Offset(120, 180)), f), isTrue);
+      final s = Stroke(color: 0xFFCC0000, width: 6, tool: 'marqueur', pts: [for (var x = 150.0; x <= 300; x += 5) ...[x, 150, .5]], clip: f);
+      ink.strokes.add(s);
+      Future<Uint8List> look(List<Stroke> l) async {
+        final rec = ui.PictureRecorder();
+        final c = Canvas(rec);
+        for (final s in l) {
+          paintStroke(c, s);
+        }
+        return (await (await rec.endRecording().toImage(600, 400)).toByteData())!.buffer.asUint8List();
+      }
+
+      int at(Uint8List p, int x, int y) => p[(y * 600 + x) * 4 + 3];
+      var p = await look([s]);
+      expect((at(p, 170, 150) > 0, at(p, 240, 150)), (true, 0));
+      final core = coreOf(f, 4); // le flou laisse le contour tranquille
+      expect((core.contains(const Offset(150, 150)), f.contains(const Offset(102, 150)), core.contains(const Offset(102, 150))), (true, true, false));
+      // le reflet et le déplacement emportent la forme
+      p = await look([mirrored(s, 300)]);
+      expect((at(p, 430, 150) > 0, at(p, 340, 150)), (true, 0));
+      final again = InkPage.fromJson(jsonDecode(jsonEncode(ink.toJson())) as Map<String, dynamic>);
+      expect(again.strokes.first.clip, isNull);
+      expect(listEquals(again.strokes.last.clip!.runs, f.runs), isTrue);
+      p = await look([again.strokes.last]);
+      expect((at(p, 170, 150) > 0, at(p, 240, 150)), (true, 0));
+    });
+  });
+
+  testWidgets('les finitions de couture se dessinent et suivent leur trait', (tester) async {
+    await tester.runAsync(() async {
+      for (final (id, _, w, c) in seams) {
+        for (final n in [1, 40]) {
+          final s = Stroke(color: c, width: w, tool: id, pts: [for (var i = 0; i < n; i++) ...[60 + i * 3.0, 100, .5]]);
+          expect((s.seam, s.wall), (true, false));
+          final rec = ui.PictureRecorder();
+          final cv = Canvas(rec);
+          paintStroke(cv, s);
+          paintStroke(cv, mirrored(s, 200));
+          final px = (await (await rec.endRecording().toImage(400, 200)).toByteData())!.buffer.asUint8List();
+          expect(px.any((v) => v != 0), isTrue, reason: '$id $n');
+          if (n == 40 && const {'dentelle', 'volant', 'frange'}.contains(id)) {
+            final y = (100 + w * .5).round(), z = (100 - w * .5).round();
+            int row(int y, int a, int b) => [for (var x = a; x < b; x++) px[(y * 400 + x) * 4 + 3]].reduce((a, b) => a + b);
+            expect((row(y, 60, 180) > 0, row(z, 60, 180)), (true, 0), reason: id);
+            expect((row(y, 220, 340) > 0, row(z, 220, 340)), (true, 0), reason: id); // le reflet pend du même côté
+          }
+        }
+      }
+    });
   });
 
   testWidgets('les silhouettes se dessinent', (tester) async {
