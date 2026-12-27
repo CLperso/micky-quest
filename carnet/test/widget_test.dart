@@ -132,13 +132,13 @@ void main() {
         for (var i = 0; i <= 40; i++) ...[10 + i * 2.5, 60 + 30 * math.sin(i / 5), pressure(i)]
       ];
 
-  testWidgets('l’épaisseur ne dépend pas de la pression, sauf pour le pinceau', (tester) async {
+  testWidgets('l’épaisseur ne dépend pas de la pression, sauf pour le pinceau et le crayon à papier', (tester) async {
     await tester.runAsync(() async {
       for (final n in nibs) {
         final soft = await pixels(Stroke(color: 0xFF000000, width: n.width, tool: n.id, pts: wave((_) => .5)));
         final hard = await pixels(Stroke(color: 0xFF000000, width: n.width, tool: n.id, pts: wave((i) => i.isEven ? .1 : 1)));
         expect(soft.any((v) => v != 0), isTrue, reason: n.id);
-        if (n.pressure == 0) expect(listEquals(soft, hard), isTrue, reason: n.id);
+        if (n.pressure == 0 && n.id != 'crayon') expect(listEquals(soft, hard), isTrue, reason: n.id);
       }
     });
   });
@@ -637,6 +637,52 @@ void main() {
       await pourAt(store, desk, 'free:z', at);
       expect(fills, isEmpty);
       await store.flush();
+    });
+  });
+
+  testWidgets('le crayon fonce quand on appuie, et s’élargit quand on le couche', (tester) async {
+    for (final (p, d) in [(.0, 0.0), (.37, 45.0), (1.0, 90.0)]) {
+      expect(leadOf(packLead(p, d)), (p, d));
+    }
+    expect(leadOf(.5), (.5, 0)); // un ancien trait garde sa pression
+    await tester.runAsync(() async {
+      for (final t in ['t:grain', 't:mine', 't:meplat']) {
+        Tex.of(t);
+      }
+      for (var i = 0; i < 50 && ['t:grain', 't:mine', 't:meplat'].any((t) => Tex.of(t) == null); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+      }
+      expect(Tex.of('t:grain'), isNotNull);
+      Stroke line(double p, double deg) => Stroke(color: 0xFF000000, width: 2.2, tool: 'crayon', pts: [for (var x = 20.0; x <= 180; x += 4) ...[x, 100, packLead(p, deg)]]);
+      Future<(double, int)> look(Stroke s) async {
+        final rec = ui.PictureRecorder();
+        paintStroke(Canvas(rec), s);
+        final im = await rec.endRecording().toImage(200, 200);
+        final px = (await im.toByteData())!.buffer.asUint8List();
+        var on = 0.0, high = 0;
+        for (var x = 40; x < 160; x++) {
+          on += math.max(px[(99 * 200 + x) * 4 + 3], px[(100 * 200 + x) * 4 + 3]);
+        }
+        for (var y = 0; y < 200; y++) {
+          var row = 0;
+          for (var x = 40; x < 160; x++) {
+            row += px[(y * 200 + x) * 4 + 3];
+          }
+          if (row / 120 > 6) high++;
+        }
+        return (on / 120, high);
+      }
+
+      final (light, thin) = await look(line(.1, 20));
+      final (mid, _) = await look(line(.45, 20));
+      final (hard, _) = await look(line(1, 20));
+      expect(light, greaterThan(15)); // léger, mais visible
+      expect(mid, greaterThan(light * 1.3));
+      expect(hard, greaterThan(mid * 1.2));
+      final (shade, wide) = await look(line(.45, 75));
+      expect(wide, greaterThan(thin * 3));
+      expect(shade, lessThan(hard));
+      expect((line(.5, 75).shading, line(.5, 25).shading), (true, false));
     });
   });
 

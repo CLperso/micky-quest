@@ -161,6 +161,7 @@ final _rev = Expando<int>(); // combien de fois un trait a été modifié
 
 void invalidateStroke(Stroke s) {
   _cache[s] = null;
+  _leads[s] = null;
   _rev[s] = (_rev[s] ?? 0) + 1;
 }
 
@@ -438,6 +439,126 @@ void softenUnder(Canvas c, ui.Image src, Stroke s, double ratio) {
   if (last == null) smear(part, Offset.zero);
 }
 
+/// Un trait de crayon : des centaines de petites touches de mine, la pointe d'un côté, le méplat de l'autre.
+class _Lead {
+  final int color;
+  final double width;
+  final Rect box;
+  final (Float32List, Int32List) tip, flat;
+  _Lead(this.color, this.width, this.box, this.tip, this.flat);
+}
+
+final _leads = Expando<_Lead>();
+Float32List _cells = Float32List(0); // toutes les touches utilisent la même image entière
+
+/// Appuyer fonce et épaissit un peu. Coucher le stylet élargit et adoucit, jusqu'à l'ombrage.
+_Lead _leadStamps(Stroke s) {
+  final rgb = s.color & 0xFFFFFF;
+  final tt = <double>[], ft = <double>[];
+  final tc = <int>[], fc = <int>[];
+  var x0 = double.infinity, y0 = double.infinity, x1 = double.negativeInfinity, y1 = double.negativeInfinity;
+  // la pression et l'inclinaison sont lissées : la main tremble, pas la mine
+  final at = <Offset>[];
+  final press = <double>[], lean = <double>[];
+  var (p, t) = leadOf(s.pts[2]);
+  for (var i = 0; i + 2 < s.pts.length; i += 3) {
+    final (np, nt) = leadOf(s.pts[i + 2]);
+    p += (np - p) * .35;
+    t += (nt - t) * .22;
+    final q = Offset(s.pts[i], s.pts[i + 1]);
+    if (at.isNotEmpty && (q - at.last).distance < .6 && i + 5 < s.pts.length) continue;
+    at.add(q);
+    press.add(p);
+    final k = ((t - 38) / 28).clamp(0.0, 1.0);
+    lean.add(k * k * (3 - 2 * k));
+  }
+  final line = _soften(at);
+  var left = 0.0; // distance jusqu'à la prochaine touche
+  var n = 0;
+  void dab(Offset o, double p, double t) {
+    final d = s.width * ((.8 + .35 * p) * (1 - t) + 11 * t);
+    final dark = min(.98, .20 + .95 * pow(p, .85)) * (1 - t) + min(.92, .17 + .72 * p) * t;
+    final step = max(.35, d * (.2 - .08 * t));
+    final a = (1 - pow(1 - dark, step / (d * .75))) * (.85 + .3 * ((n * .618) % 1));
+    n++;
+    left += step;
+    void put(List<double> tr, List<int> c, double part) {
+      final v = (a * part * 255).round();
+      if (v <= 0) return;
+      final k = d / 64;
+      tr.addAll([k, 0, o.dx - d / 2, o.dy - d / 2]);
+      c.add(min(v, 255) << 24 | rgb);
+    }
+
+    put(tt, tc, 1 - t);
+    put(ft, fc, t);
+    x0 = min(x0, o.dx - d / 2);
+    y0 = min(y0, o.dy - d / 2);
+    x1 = max(x1, o.dx + d / 2);
+    y1 = max(y1, o.dy + d / 2);
+  }
+
+  if (line.length == 1) {
+    for (var i = 0; i < 6; i++) {
+      dab(line.first, press.first, lean.first); // un simple point
+    }
+  }
+  var last = line.first;
+  void go(Offset q, double p0, double t0, double p1, double t1) {
+    final len = (q - last).distance;
+    final from = last;
+    while (left < len) {
+      final f = left / len;
+      dab(Offset.lerp(from, q, f)!, p0 + (p1 - p0) * f, t0 + (t1 - t0) * f);
+    }
+    left -= len;
+    last = q;
+  }
+
+  for (var i = 1; i < line.length; i++) {
+    if (i == line.length - 1) {
+      go(line[i], press[i - 1], lean[i - 1], press[i], lean[i]);
+      break;
+    }
+    // courbe douce d'un milieu à l'autre
+    final a = last, b = line[i], c = (line[i] + line[i + 1]) / 2;
+    final parts = max(1, ((c - a).distance / 3).ceil());
+    for (var k = 1; k <= parts; k++) {
+      final u0 = (k - 1) / parts, u = k / parts;
+      double mix(List<double> l, double u) => l[i - 1] + (l[i] - l[i - 1]) * u;
+      go(a * ((1 - u) * (1 - u)) + b * (2 * u * (1 - u)) + c * (u * u), mix(press, u0), mix(lean, u0), mix(press, u), mix(lean, u));
+    }
+  }
+  return _Lead(s.color, s.width, Rect.fromLTRB(x0, y0, x1, y1).inflate(1), (Float32List.fromList(tt), Int32List.fromList(tc)), (Float32List.fromList(ft), Int32List.fromList(fc)));
+}
+
+/// Dessine un trait de crayon sur le grain du papier. Faux si les images de la mine ne sont pas encore là.
+bool _paintLead(Canvas canvas, Stroke s) {
+  final tip = Tex.of('t:mine'), flat = Tex.of('t:meplat');
+  final grain = Tex._shader('t:grain', 165, TileMode.repeated);
+  if (tip == null || flat == null || grain == null) return false;
+  if (s.pts.length < 3) return true;
+  var l = _leads[s];
+  if (l == null || l.color != s.color || l.width != s.width) l = _leads[s] = _leadStamps(s);
+  final full = (s.color >> 24 & 0xFF) / 255;
+  // la mine n'accroche que le relief du papier ; en appuyant, elle descend dans les creux
+  canvas.saveLayer(l.box, Paint()..colorFilter = ColorFilter.matrix([1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1.45 * full, -31]));
+  for (final (im, (tr, c)) in [(tip, l.tip), (flat, l.flat)]) {
+    if (c.isEmpty) continue;
+    if (_cells.length < c.length * 4) {
+      _cells = Float32List(c.length * 8);
+      for (var i = 0; i < _cells.length; i += 4) {
+        _cells[i + 2] = 64;
+        _cells[i + 3] = 64;
+      }
+    }
+    canvas.drawRawAtlas(im, tr, Float32List.sublistView(_cells, 0, c.length * 4), c, BlendMode.modulate, null, Paint()..filterQuality = FilterQuality.medium);
+  }
+  canvas.drawRect(l.box, grain..blendMode = BlendMode.dstIn);
+  canvas.restore();
+  return true;
+}
+
 void paintStroke(Canvas canvas, Stroke s, {bool dark = false}) {
   if (s.soft) return; // voir softenUnder
   final nib = nibOf(s.tool);
@@ -447,7 +568,10 @@ void paintStroke(Canvas canvas, Stroke s, {bool dark = false}) {
     ..style = PaintingStyle.fill
     ..color = c.withValues(alpha: c.a * nib.alpha);
   if (nib.multiply) paint.blendMode = dark ? BlendMode.screen : BlendMode.multiply;
-  if (s.tool == 'crayon') paint.maskFilter = const MaskFilter.blur(BlurStyle.normal, 0.45);
+  if (s.tool == 'crayon') {
+    if (_paintLead(canvas, s)) return;
+    paint.maskFilter = const MaskFilter.blur(BlurStyle.normal, 0.45); // le temps que le grain du papier arrive
+  }
   if (s.tool == 'aquarelle') paint.maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.6);
   drawStrokeShape(canvas, s, paint);
 }
@@ -539,7 +663,7 @@ Future<Fill?> computeFill(List<Stroke> strokes, Size size, Offset at, int color,
   final rec = ui.PictureRecorder();
   final c = Canvas(rec);
   for (final s in strokes) {
-    if (!s.hl && !s.soft) drawStrokeShape(c, s, Paint()..color = const Color(0xFF000000));
+    if (!s.hl && !s.soft && !s.shading) drawStrokeShape(c, s, Paint()..color = const Color(0xFF000000));
   }
   final img = await rec.endRecording().toImage(w, h);
   final bd = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
@@ -796,7 +920,7 @@ class _LivePainter extends CustomPainter {
     if (s == null || s.soft || nibOf(s.tool).multiply) return;
     canvas.clipRect(Offset.zero & size);
     final a = ahead();
-    final now = a == null ? s : Stroke(color: s.color, width: s.width, tool: s.tool, angle: s.angle, pts: [...s.pts, a.dx, a.dy, .5]);
+    final now = a == null ? s : Stroke(color: s.color, width: s.width, tool: s.tool, angle: s.angle, pts: [...s.pts, a.dx, a.dy, s.tool == 'crayon' ? s.pts.last : .5]);
     paintStroke(canvas, now, dark: dark);
     if (axis != null) paintStroke(canvas, mirrored(now, axis!), dark: dark);
   }
@@ -837,6 +961,9 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    for (final t in ['t:grain', 't:mine', 't:meplat']) {
+      Tex.of(t); // le crayon est prêt avant le premier trait
+    }
   }
 
   /// En revenant dans l'appli, Android peut avoir vidé la mémoire graphique : on refait l'image.
@@ -1043,7 +1170,7 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
 
   void _add(PointerEvent e) {
     final p = isPen(e) && e.pressure > 0 ? e.pressure.clamp(0.05, 1.0) : 0.5;
-    _cur!.pts.addAll([e.localPosition.dx, e.localPosition.dy, p.toDouble()]);
+    _cur!.pts.addAll([e.localPosition.dx, e.localPosition.dy, _cur!.tool == 'crayon' ? packLead(p.toDouble(), isPen(e) ? e.tilt * 180 / pi : 0) : p.toDouble()]);
     invalidateStroke(_cur!);
     if (isPen(e)) {
       _tail.add((e.timeStamp, e.localPosition));
@@ -1175,7 +1302,7 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
       setState(() {});
       _live.value++;
       await store.touchInk(page, quiet: true);
-      if (desk.autoText && !c.hl && !c.soft) {
+      if (desk.autoText && !c.hl && !c.soft && !c.shading) {
         _fresh.add(c);
         _convert?.cancel();
         _convert = Timer(const Duration(milliseconds: 1400), () => _autoConvert(store, desk));
@@ -1200,7 +1327,7 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
       final hit = <bool>[];
       var any = false;
       for (var i = 0; i + 1 < s.pts.length; i += 3) {
-        final h = (Offset(s.pts[i], s.pts[i + 1]) - o).distance < r + (s.soft ? s.width * .2 : s.width / 2);
+        final h = (Offset(s.pts[i], s.pts[i + 1]) - o).distance < r + (s.soft ? s.width * .2 : s.shading ? s.width * 3 : s.width / 2);
         hit.add(h);
         any = any || h;
       }

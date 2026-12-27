@@ -444,12 +444,21 @@ class Deco {
 }
 
 /// Un trait d'encre : points x, y, pression à la suite (coordonnées de page).
+/// La mine du crayon retient deux choses à la place de la pression : la pression, et l'inclinaison du stylet.
+/// Un seul nombre entier les contient (à partir de 2) ; une valeur jusqu'à 1 est une pression seule.
+double packLead(double pressure, double degrees) => 2.0 + (pressure.clamp(0, 1) * 100).round() + 101 * (degrees.clamp(0, 90) / 3).round();
+(double, double) leadOf(double v) {
+  if (v <= 1) return (v.clamp(0, 1), 0);
+  final n = (v - 2).round();
+  return ((n % 101) / 100, (n ~/ 101) * 3.0);
+}
+
 class Stroke {
   int color;
   double width;
   String tool; // stylo, plume, feutre, pinceau, crayon, surligneur
   double angle; // angle du bec (plumes), en degrés ; pour le flou et l'estompe : leur force, de 5 à 100
-  List<double> pts; // x, y, pression (triplets)
+  List<double> pts; // x, y, pression (triplets) ; pour le crayon, voir packLead
   Stroke({required this.color, required this.width, this.angle = 45, String? tool, bool hl = false, List<double>? pts})
       : tool = tool ?? (hl ? 'surligneur' : 'stylo'),
         pts = pts ?? [];
@@ -458,6 +467,16 @@ class Stroke {
 
   /// Ce trait ne pose pas d'encre : il adoucit ce qui est dessous.
   bool get soft => tool == 'flou' || tool == 'estompe';
+
+  /// Un ombrage au crayon couché : ni un contour, ni de l'écriture.
+  bool get shading {
+    if (tool != 'crayon' || pts.length < 3) return false;
+    var t = 0.0;
+    for (var i = 2; i < pts.length; i += 3) {
+      t += leadOf(pts[i]).$2;
+    }
+    return t / (pts.length ~/ 3) > 48;
+  }
 
   factory Stroke.fromJson(Map<String, dynamic> j) => Stroke(
         color: _i(j['c'], 0xFF3B3346),
