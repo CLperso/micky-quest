@@ -60,7 +60,6 @@ class DayQuestions extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
-    final pal = palOf(context);
     final all = store.activeTrackers;
     return SingleChildScrollView(
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

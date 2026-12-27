@@ -954,7 +954,8 @@ void main() {
         await store.setTval(k(d), 'sleep', v);
       }
       var s = TrackStats.of(store, t('sleep'), day, Span.week);
-      expect((s.values.length, s.values.take(4).toList(), s.summary(t('sleep'), Span.week)), (7, [420, 300, 480, null], '6 h 40 par nuit'));
+      expect(s.values.take(4), [420, 300, 480, null]);
+      expect((s.values.length, s.summary(t('sleep'), Span.week)), (7, '6 h 40 par nuit'));
       s = TrackStats.of(store, t('sleep'), day, Span.month);
       expect((s.values.length, s.values[1], s.values[20]), (31, 540, 420));
       s = TrackStats.of(store, t('sleep'), day, Span.year);
