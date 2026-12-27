@@ -462,7 +462,9 @@ class Stroke {
   Fill? clip; // la forme dont ce trait ne sort pas (partagée entre les traits, jamais modifiée)
   List<double> ct; // où est cette forme maintenant : x × ct0 + ct1, y × ct2 + ct3
   static const still = [1.0, 0.0, 1.0, 0.0];
-  Stroke({required this.color, required this.width, this.angle = 45, String? tool, bool hl = false, List<double>? pts, this.clip, this.ct = still})
+  double drop; // dentelle, volant, franges : leur hauteur, à droite du trait (à gauche si négative ; 0 : [width])
+  double flare; // de combien le bas s'évase de chaque côté
+  Stroke({required this.color, required this.width, this.angle = 45, String? tool, bool hl = false, List<double>? pts, this.clip, this.ct = still, this.drop = 0, this.flare = 0})
       : tool = tool ?? (hl ? 'surligneur' : 'stylo'),
         pts = pts ?? [];
 
@@ -474,11 +476,14 @@ class Stroke {
   /// Une finition de couture : piqûre, dentelle, volant, boutons…
   bool get seam => const {'piqure', 'surpiqure', 'zigzag', 'croix', 'zip', 'dentelle', 'volant', 'frange', 'croquet', 'perles', 'boutons'}.contains(tool);
 
+  /// Une finition qui pend sous son trait.
+  bool get hangs => tool == 'dentelle' || tool == 'volant' || tool == 'frange';
+
   /// Un vrai trait de dessin : il ferme une forme, et peut être de l'écriture.
   bool get wall => !hl && !soft && !seam && !shading;
 
   /// Le même trait avec d'autres points.
-  Stroke like(List<double> pts, {double? width}) => Stroke(color: color, width: width ?? this.width, tool: tool, angle: angle, pts: pts, clip: clip, ct: ct);
+  Stroke like(List<double> pts, {double? width}) => Stroke(color: color, width: width ?? this.width, tool: tool, angle: angle, pts: pts, clip: clip, ct: ct, drop: drop, flare: flare);
 
   /// La forme qui le retient suit le trait quand on l'agrandit ([kx], [ky]) puis le déplace.
   void moveClip(double kx, double dx, double ky, double dy) {
@@ -501,9 +506,11 @@ class Stroke {
         angle: _d(j['a'], 45),
         tool: j['t'] is String ? j['t'] as String : (_b(j['h']) ? 'surligneur' : 'stylo'),
         pts: j['p'] is List ? (j['p'] as List).map((e) => (e as num).toDouble()).toList() : [],
+        drop: _d(j['d'], 0),
+        flare: _d(j['e'], 0),
       );
 
-  Map<String, dynamic> toJson() => {'c': color, 'w': width, 't': tool, 'h': hl, if (angle != 45) 'a': angle, 'p': pts.map((e) => (e * 10).roundToDouble() / 10).toList()};
+  Map<String, dynamic> toJson() => {'c': color, 'w': width, 't': tool, 'h': hl, if (angle != 45) 'a': angle, if (drop != 0) 'd': drop, if (flare != 0) 'e': flare, 'p': pts.map((e) => (e * 10).roundToDouble() / 10).toList()};
 
   Stroke copy() => like([...pts]);
 }

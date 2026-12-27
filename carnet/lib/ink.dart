@@ -158,10 +158,11 @@ Stroke mirrored(Stroke s, double axis) => s.like([
       // une dentelle pend du même côté que son modèle : son reflet se parcourt à l'envers
       for (var k = 0; k < s.pts.length ~/ 3; k++)
         ...() {
-          final i = (s.seam ? s.pts.length ~/ 3 - 1 - k : k) * 3;
+          final i = (s.seam && s.drop == 0 ? s.pts.length ~/ 3 - 1 - k : k) * 3;
           return [2 * axis - s.pts[i], s.pts[i + 1], s.pts[i + 2]];
         }(),
     ])
+      ..drop = -s.drop
       ..angle = s.soft ? s.angle : (s.angle == 45 && !nibOf(s.tool).beveled ? 45 : 180 - s.angle)
       ..moveClip(-1, 2 * axis, 1, 0);
 
@@ -200,7 +201,7 @@ class InkCache {
 
   /// Met l'image à jour si besoin. Ensuite, il ne reste à dessiner que les traits à partir de [count].
   /// [all] : tout mettre dans l'image, pour pouvoir l'adoucir.
-  void update(List<Stroke> strokes, List<Fill> fills, Size size, double ratio, bool dark, {bool all = false}) {
+  void update(List<Stroke> strokes, List<Fill> fills, Size size, double ratio, bool dark, {bool all = false, int loose = 0}) {
     final f = Object.hash(Tex.rev.value, Object.hashAll(fills.map((x) => Object.hash(identityHashCode(x), x.color, x.tex, x.scale))));
     var ok = ratio == _ratio && dark == _dark && f == _fills && strokes.length >= count;
     for (var i = 0; ok && i < count; i++) {
@@ -211,7 +212,14 @@ class InkCache {
     _dark = dark;
     _fills = f;
     // un flou agit sur tout ce qui est avant lui : jusque-là, tout passe dans l'image
-    final upto = all || strokes.length - count >= pack ? strokes.length : strokes.lastIndexWhere((s) => s.soft) + 1;
+    // les finitions et les traits retenus dans une forme coûtent cher à redessiner : ils y passent aussi, sauf les
+    // [loose] derniers, qu'on est en train d'étirer
+    final n = strokes.length - loose;
+    final upto = all
+        ? strokes.length
+        : n - count >= pack
+            ? n
+            : (n <= 0 ? -1 : strokes.lastIndexWhere((s) => s.soft || s.seam || s.clip != null, n - 1)) + 1;
     if (image == null ? upto == 0 && !all : upto <= count) return;
     var im = image;
     final w = (size.width * ratio).ceil(), h = (size.height * ratio).ceil();
@@ -579,10 +587,74 @@ void paintStroke(Canvas canvas, Stroke s, {bool dark = false}) {
   _kept(canvas, s, () => _paintStroke(canvas, s, dark));
 }
 
+/// La forme d'un volant, d'une dentelle ou de franges. Null pour un simple point.
+Hang? hangOf(Stroke s) => s.pts.length < 6 ? null : Hang.of(_smoothLine(centerLine(s)), s.drop == 0 ? s.width : s.drop, s.flare);
+
 final _sewn = Expando<(int, double, ui.Picture)>();
 final _clips = Expando<Path>();
 
-final _cores = Expando<Path>();
+final _cores = Expando<Path>(), _edges = Expando<Path>();
+
+/// Le contour d'une zone, sans ses marches d'escalier : bien plus rapide à suivre que ses centaines de lignes.
+Path outlineOf(Fill f) {
+  const w = 1 << 12;
+  final on = <int>{};
+  for (var i = 0; i + 2 < f.runs.length; i += 3) {
+    for (var x = f.runs[i + 1]; x <= f.runs[i + 2]; x++) {
+      on.add((f.runs[i] + 1) * w + x + 1);
+    }
+  }
+  final next = <int, List<int>>{};
+  void edge(int a, int b) => (next[a] ??= []).add(b);
+  for (final p in on) {
+    if (!on.contains(p - w)) edge(p, p + 1);
+    if (!on.contains(p + 1)) edge(p + 1, p + w + 1);
+    if (!on.contains(p + w)) edge(p + w + 1, p + w);
+    if (!on.contains(p - 1)) edge(p + w, p);
+  }
+  final path = Path();
+  while (next.isNotEmpty) {
+    final start = next.keys.first;
+    final loop = <Offset>[];
+    var at = start;
+    do {
+      loop.add(Offset(at % w - 1.0, at ~/ w - 1.0));
+      final l = next[at]!;
+      final to = l.removeLast();
+      if (l.isEmpty) next.remove(at);
+      at = to;
+    } while (at != start && next.containsKey(at));
+    if (loop.length < 4) continue;
+    // on ne garde que les points utiles (à moins d'une unité du vrai bord)
+    final keep = List.filled(loop.length, false);
+    var far = 0;
+    for (var i = 1; i < loop.length; i++) {
+      if ((loop[i] - loop[0]).distanceSquared > (loop[far] - loop[0]).distanceSquared) far = i;
+    }
+    keep[0] = keep[far] = true;
+    final todo = [(0, far), (far, loop.length)];
+    while (todo.isNotEmpty) {
+      final (a, b) = todo.removeLast();
+      final p = loop[a], q = loop[b % loop.length], d = q - p, l = max(.001, d.distance);
+      var top = .8, k = -1;
+      for (var i = a + 1; i < b; i++) {
+        final v = loop[i] - p;
+        final e = (v.dx * d.dy - v.dy * d.dx).abs() / l;
+        if (e > top) {
+          top = e;
+          k = i;
+        }
+      }
+      if (k < 0) continue;
+      keep[k] = true;
+      todo
+        ..add((a, k))
+        ..add((k, b));
+    }
+    path.addPolygon([for (var i = 0; i < loop.length; i++) if (keep[i]) loop[i]], true);
+  }
+  return path;
+}
 
 /// La même forme, rétrécie de [k] : le flou et l'estompe ne touchent pas au contour.
 Fill coreOf(Fill f, int k) {
@@ -622,7 +694,7 @@ void _kept(Canvas canvas, Stroke s, VoidCallback draw) {
   final f = s.clip;
   if (f == null) return draw();
   final t = s.ct;
-  final shape = s.soft ? _cores[f] ??= fillPath(coreOf(f, 4)) : fillPath(f);
+  final shape = s.soft ? _cores[f] ??= outlineOf(coreOf(f, 4)) : _edges[f] ??= outlineOf(f);
   final path = _clips[s] ??= t == Stroke.still
       ? shape
       : shape.transform((Matrix4.identity()
@@ -641,7 +713,7 @@ void _paintStroke(Canvas canvas, Stroke s, bool dark) {
     var p = _sewn[s];
     if (p == null || p.$1 != s.color || p.$2 != s.width) {
       final l = centerLine(s);
-      p = _sewn[s] = (s.color, s.width, seamPicture(s.tool, _smoothLine(l), l.first, s.width, Color(s.color)));
+      p = _sewn[s] = (s.color, s.width, seamPicture(s.tool, _smoothLine(l), l.first, s.width, Color(s.color), drop: s.drop, flare: s.flare));
     }
     canvas.drawPicture(p.$3);
     return;
@@ -882,14 +954,16 @@ class InkPainter extends CustomPainter {
   final bool dark;
   final InkCache? cache;
   final double ratio; // pixels de l'image par unité de page
-  InkPainter(this.strokes, this.cur, this.version, {this.fills = const [], this.selBox, this.lasso, this.accent = const Color(0xFFB0707A), this.dark = false, this.cache, this.ratio = 2, this.twin}) : super(repaint: Tex.rev);
+  final int loose; // les derniers traits, encore en réglage
+  final List<Offset> grips; // les poignées d'un volant
+  InkPainter(this.strokes, this.cur, this.version, {this.fills = const [], this.selBox, this.lasso, this.accent = const Color(0xFFB0707A), this.dark = false, this.cache, this.ratio = 2, this.twin, this.loose = 0, this.grips = const []}) : super(repaint: Tex.rev);
 
   @override
   void paint(Canvas canvas, Size size) {
     final soft = cur?.soft ?? false;
     final own = cache == null && (soft || strokes.any((s) => s.soft)) ? InkCache() : null;
     final k = cache ?? own;
-    k?.update(strokes, fills, size, ratio, dark, all: soft);
+    k?.update(strokes, fills, size, ratio, dark, all: soft, loose: loose);
     final img = k?.image;
     final rest = img == null ? strokes : strokes.sublist(k!.count);
     canvas.saveLayer(Offset.zero & size, Paint());
@@ -925,6 +999,16 @@ class InkPainter extends CustomPainter {
         p.lineTo(o.dx, o.dy);
       }
       _dashed(canvas, p, dash);
+    }
+    for (final (i, o) in grips.indexed) {
+      canvas.drawCircle(o, 11, Paint()..color = i == 0 ? Colors.white : accent);
+      canvas.drawCircle(
+          o,
+          11,
+          Paint()
+            ..color = i == 0 ? accent : Colors.white
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.4);
     }
     if (selBox != null) {
       _dashed(canvas, Path()..addRRect(RRect.fromRectAndRadius(selBox!.inflate(8), const Radius.circular(10))), dash);
@@ -964,9 +1048,16 @@ Rect strokesBounds(List<Stroke> l) {
   for (final s in l) {
     for (var i = 0; i + 1 < s.pts.length; i += 3) {
       final o = Offset(s.pts[i], s.pts[i + 1]);
-      final sq = Rect.fromCircle(center: o, radius: s.seam ? s.width : s.width / 2);
+      final sq = Rect.fromCircle(center: o, radius: s.hangs ? 2 : s.seam ? s.width : s.width / 2);
       r = first ? sq : r.expandToInclude(sq);
       first = false;
+    }
+  }
+  for (final s in l) {
+    final h = s.hangs ? hangOf(s) : null;
+    for (var i = 0; h != null && i <= 12; i++) {
+      final o = h.at(h.len * i / 12, 1);
+      r = r.expandToInclude(Rect.fromCircle(center: o, radius: 3));
     }
   }
   return r;
@@ -1103,10 +1194,13 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
   Offset _dragLast = Offset.zero;
   Rect _dragBox0 = Rect.zero;
   List<List<double>> _dragPts0 = [], _dragCt0 = [];
+  List<(double, double)> _dragHang0 = [];
   int _version = 0;
   final List<Stroke> _fresh = [];
   Timer? _convert, _hold;
   Offset _still = Offset.zero;
+  int _grip = -1; // la poignée tenue
+  bool _shut = false; // ce toucher range les poignées
   String _snap = ''; // le trait vient d'être redressé : line, oval, curve
   Future<void>? _shaping; // on cherche la forme où il a commencé
   bool _converting = false;
@@ -1276,14 +1370,62 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
       });
       return;
     }
+    final trim = _trim(desk, _strokes(store));
+    if (trim.isNotEmpty) {
+      final g = _grips(trim.first);
+      // le coin d'abord : sur une petite pièce, les deux poignées se touchent
+      _grip = [1, 0].firstWhere((i) => i < g.length && (g[i] - pos).distance < 20, orElse: () => -1);
+      if (_grip >= 0) return;
+    }
+    _shut = trim.isNotEmpty;
+    desk.trim = null;
+    if (_shut) setState(() {});
     final nib = nibOf(desk.tool);
     final c = Desk.isSeam(nib.id) ? desk.seamColor(nib.id) : desk.penColor;
     _cur = Stroke(color: c, width: desk.widthOf(nib.id), tool: nib.id, angle: softNibs.contains(nib) ? desk.force : desk.nibAngle);
     _tail.clear();
     _snap = '';
     _shaping = null;
+    if (_cur!.tool == 'volant') _cur!.flare = _cur!.width * .12;
     if (desk.inside) _seek(store, pos);
     _add(e);
+  }
+
+  /// Le volant qu'on vient de poser, tant qu'il est au bout de la page (avec son reflet).
+  List<Stroke> _trim(Desk desk, List<Stroke> strokes) {
+    final t = desk.trim;
+    if (t == null || t.$1 != widget.pageKey || strokes.length < t.$2.length) return const [];
+    for (var i = 0; i < t.$2.length; i++) {
+      if (!identical(strokes[strokes.length - t.$2.length + i], t.$2[i])) return const [];
+    }
+    return t.$2;
+  }
+
+  /// Ses poignées : au milieu du bas (la hauteur), et au coin (l'évasement).
+  List<Offset> _grips(Stroke s) {
+    final h = hangOf(s);
+    if (h == null) return const [];
+    Offset inPage(Offset o) => Offset(o.dx.clamp(12, pageW - 12), o.dy.clamp(12, pageH - 12));
+    return [inPage(h.at(h.len / 2, 1)), inPage(h.at(h.len, 1))];
+  }
+
+  void _pull(Offset pos, Desk desk, Stroke s) {
+    final h = hangOf(s);
+    if (h == null) return;
+    double dot(Offset a, Offset b) => a.dx * b.dx + a.dy * b.dy;
+    final v = dot(pos - h.at(_grip == 0 ? h.len / 2 : h.len, 0), h.down);
+    final drop = (v < 0 ? -1 : 1) * v.abs().clamp(8.0, 700.0);
+    var flare = s.flare;
+    if (_grip == 1) {
+      final flat = Hang.of(_smoothLine(centerLine(s)), drop, 0)!;
+      flare = dot(pos - flat.at(h.len, 1), flat.along).clamp(-h.len * .45, 400.0);
+    }
+    desk.stretch(drop, flare);
+  }
+
+  /// Une dentelle ou un volant pend du bon côté, quel que soit le sens du geste.
+  void _hang(Stroke c) {
+    if (c.hangs) c.drop = c.width * Hang.side([for (var i = 0; i + 1 < c.pts.length; i += 3) Offset(c.pts[i], c.pts[i + 1])]);
   }
 
   /// Cherche la forme où le trait commence. Parti du contour ou de dehors, il est retenu par la première où il entre.
@@ -1326,6 +1468,7 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
     c.pts = [
       for (var i = 0; i < l.length; i++) ...[l[i].dx, l[i].dy, c.pts[(i * (n - 1) / max(1, l.length - 1)).round() * 3 + 2]],
     ];
+    _hang(c);
     invalidateStroke(c);
     _redraw();
   }
@@ -1337,11 +1480,13 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
     _dragBox0 = desk.selBox(widget.pageKey)!;
     _dragPts0 = [for (final s in desk.sel) [...s.pts]];
     _dragCt0 = [for (final s in desk.sel) s.ct];
+    _dragHang0 = [for (final s in desk.sel) (s.drop, s.flare)];
   }
 
   void _add(PointerEvent e) {
     final p = isPen(e) && e.pressure > 0 ? e.pressure.clamp(0.05, 1.0) : 0.5;
     _cur!.pts.addAll([e.localPosition.dx, e.localPosition.dy, _cur!.tool == 'crayon' ? packLead(p.toDouble(), isPen(e) ? e.tilt * 180 / pi : 0) : p.toDouble()]);
+    _hang(_cur!);
     invalidateStroke(_cur!);
     if (_hold?.isActive != true || (e.localPosition - _still).distance > 3) {
       _still = e.localPosition;
@@ -1372,6 +1517,11 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
       _eraseAt(pos, store, desk);
       return;
     }
+    if (_grip >= 0) {
+      final t = _trim(desk, _strokes(store));
+      if (t.isNotEmpty) _pull(pos, desk, t.first);
+      return;
+    }
     if (_drag.isNotEmpty) {
       if (_drag == 'move') {
         final d = pos - _dragLast;
@@ -1394,6 +1544,8 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
             s.pts[i] = o.dx + (p0[i] - o.dx) * k;
             s.pts[i + 1] = o.dy + (p0[i + 1] - o.dy) * k;
           }
+          s.drop = _dragHang0[j].$1 * k;
+          s.flare = _dragHang0[j].$2 * k;
           s.ct = _dragCt0[j];
           s.moveClip(k, o.dx * (1 - k), k, o.dy * (1 - k));
           invalidateStroke(s);
@@ -1438,6 +1590,11 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
       await store.touchInk(page);
       return;
     }
+    if (_grip >= 0) {
+      _grip = -1;
+      await store.touchInk(page);
+      return;
+    }
     if (_drag.isNotEmpty) {
       _drag = '';
       await store.touchInk(page);
@@ -1477,12 +1634,18 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
     _hold?.cancel();
     final c = _cur;
     _cur = null;
+    if (c != null && c.hangs && _shut && strokesBounds([Stroke(color: 0, width: 0, pts: c.pts)]).longestSide < 6) {
+      setState(() {}); // un simple toucher à côté : le volant est fini
+      _live.value++;
+      return;
+    }
     if (c != null && c.pts.isNotEmpty) {
       if (c.clip == null && _shaping != null) await _shaping; // un trait si court que sa forme n'est pas encore trouvée
       final axis = _axis(store, desk);
       final twin = axis == null ? null : mirrored(c, axis);
       store.snapshotStroke(page, c, twin);
       _strokes(store).addAll([c, if (twin != null) twin]);
+      if (c.hangs && _pointer == null && hangOf(c) != null) desk.trim = (page, [c, if (twin != null) twin]);
       setState(() {});
       _live.value++;
       await store.touchInk(page, quiet: true);
@@ -1511,16 +1674,25 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
       final hit = <bool>[];
       var any = false;
       for (var i = 0; i + 1 < s.pts.length; i += 3) {
-        final h = (Offset(s.pts[i], s.pts[i + 1]) - o).distance < r + (s.soft ? s.width * .2 : s.shading ? s.width * 3 : s.seam ? s.width * .7 : s.width / 2);
+        final h = (Offset(s.pts[i], s.pts[i + 1]) - o).distance < r + (s.soft ? s.width * .2 : s.shading ? s.width * 3 : s.hangs ? 3 : s.seam ? s.width * .7 : s.width / 2);
         hit.add(h);
         any = any || h;
+      }
+      if (!any && s.hangs) {
+        // un volant s'efface où qu'on le touche
+        final h = hangOf(s);
+        for (var i = 0; h != null && !any && i <= 40; i++) {
+          final a = h.at(h.len * i / 40, 0), v = h.at(h.len * i / 40, 1) - a;
+          final t = (((o - a).dx * v.dx + (o - a).dy * v.dy) / max(1, v.distanceSquared)).clamp(0.0, 1.0);
+          any = (a + v * t - o).distance < r + h.len / 80;
+        }
       }
       if (!any) {
         out.add(s);
         continue;
       }
       changed = true;
-      if (desk.eraseWhole) continue;
+      if (desk.eraseWhole || s.hangs) continue;
       // gomme précise : on garde les morceaux hors de la gomme
       var run = <double>[];
       for (var k = 0; k < hit.length; k++) {
@@ -1567,6 +1739,7 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
     final box = active && desk.tool == 'lasso' ? desk.selBox(widget.pageKey) : null;
     final axis = active ? _axis(store, desk) : null;
     final hidden = active && desk.hideInk && _cur == null;
+    final trim = active && !hidden && _cur == null ? _trim(desk, strokes) : const <Stroke>[];
     return Stack(clipBehavior: Clip.none, children: [
       Positioned.fill(
         child: IgnorePointer(
@@ -1581,7 +1754,7 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
               child: CustomPaint(
                 painter: InkPainter(hidden ? const [] : strokes, preview, _version + strokes.length,
                     twin: preview == null || axis == null ? null : mirrored(preview, axis),
-                    fills: hidden ? const [] : store.inks[widget.pageKey]?.fills ?? const [], selBox: box, lasso: _lasso, accent: pal.acc, dark: pal.dark, cache: hidden || (_erasing || _drag.isNotEmpty) && !strokes.any((s) => s.soft) ? null : _img, ratio: ratio),
+                    fills: hidden ? const [] : store.inks[widget.pageKey]?.fills ?? const [], selBox: box, lasso: _lasso, accent: pal.acc, dark: pal.dark, cache: hidden || (_erasing || _drag.isNotEmpty) && !strokes.any((s) => s.soft || s.seam || s.clip != null) ? null : _img, ratio: ratio, loose: trim.length, grips: trim.isEmpty ? const [] : _grips(trim.first)),
                 size: Size.infinite,
               ),
             ),
@@ -1719,6 +1892,7 @@ class PenBar extends StatelessWidget {
     }
 
     final sewing = Desk.isSeam(desk.tool);
+    final hanging = const {'volant', 'dentelle', 'frange'}.contains(desk.tool); // course plus fine pour les petites tailles
     final color = sewing ? desk.seamColor(desk.tool) : desk.penColor;
     final design = [
       tool('pot', Icons.format_color_fill_rounded, 'Remplir'),
@@ -1814,15 +1988,15 @@ class PenBar extends StatelessWidget {
                 width: 380, // toujours la même largeur : les stylos ne bougent pas quand on en change
                 height: 30,
                 child: Row(children: [
-                  Text(desk.tool == 'gomme' ? 'GOMME' : soft ? 'TAILLE' : 'ÉPAISSEUR', style: body(9.5, pal.soft, w: FontWeight.w800)),
+                  Text(desk.tool == 'gomme' ? 'GOMME' : hanging ? 'HAUTEUR' : soft ? 'TAILLE' : 'ÉPAISSEUR', style: body(9.5, pal.soft, w: FontWeight.w800)),
                   Expanded(
                     child: Slider(
-                      value: desk.tool == 'gomme' ? desk.eraserSize : desk.widthOf(desk.tool == 'forme' ? 'feutre' : desk.tool),
-                      min: soft ? 8 : desk.tool == 'gomme' ? 4 : 0.8,
+                      value: desk.tool == 'gomme' ? desk.eraserSize : hanging ? sqrt(min(500, desk.widthOf(desk.tool))) : desk.widthOf(desk.tool == 'forme' ? 'feutre' : desk.tool),
+                      min: soft ? 8 : hanging ? 2.5 : desk.tool == 'gomme' ? 4 : 0.8,
                       // course courte pour les stylos fins : le réglage est plus précis
-                      max: soft ? 110 : desk.tool == 'gomme' ? 40 : sewing && nibOf(desk.tool).width >= 5 ? 70 : (desk.tool == 'forme' || nibOf(desk.tool).width >= 5 ? 30 : 10),
+                      max: soft ? 110 : desk.tool == 'gomme' ? 40 : sewing && nibOf(desk.tool).width >= 5 ? (hanging ? sqrt(500) : 70) : (desk.tool == 'forme' || nibOf(desk.tool).width >= 5 ? 30 : 10),
                       activeColor: pal.acc,
-                      onChanged: (v) => desk.tool == 'gomme' ? desk.setEraser(v) : desk.setWidth(desk.tool == 'forme' ? 'feutre' : desk.tool, v),
+                      onChanged: (v) => desk.tool == 'gomme' ? desk.setEraser(v) : desk.setWidth(desk.tool == 'forme' ? 'feutre' : desk.tool, hanging ? v * v : v),
                     ),
                   ),
                   if (soft) ...[
@@ -1921,7 +2095,7 @@ class PenBar extends StatelessWidget {
                     ),
                 ]),
                 const SizedBox(height: 10),
-                Text('Trace une ligne : elle devient la finition. Dentelle, volant et franges pendent sous un trait tracé vers la droite ; vers la gauche, ils se dressent au-dessus.', style: body(11.5, pal.soft)),
+                Text('Trace une ligne : elle devient la finition. Pour un volant, une dentelle ou des franges, tire ensuite la poignée du bas (hauteur, ou l’autre côté) et celle du coin (évasement).', style: body(11.5, pal.soft)),
               ]),
             ),
           ),

@@ -917,6 +917,42 @@ void main() {
     });
   });
 
+  test('un volant pend du bon côté et s’étire jusqu’à une jupe', () {
+    List<Offset> line(Offset a, Offset b, [double wob = 0]) => [for (var i = 0; i <= 60; i++) Offset.lerp(a, b, i / 60)! + Offset(0, wob * math.sin(i * 1.7))];
+    // vers la droite ou vers la gauche, il pend vers le bas
+    for (final l in [line(const Offset(200, 100), const Offset(320, 100), 1.5), line(const Offset(320, 100), const Offset(200, 100), 1.5)]) {
+      final path = Path()..addPolygon(l, false);
+      final h = Hang.of(path, 300 * Hang.side(l), 80)!;
+      final a = h.at(0, 1), b = h.at(h.len, 1);
+      expect(a.dy, closeTo(400, 8));
+      expect(b.dy, closeTo(400, 8));
+      expect((a.dx - b.dx).abs(), closeTo(120 + 160, 14)); // évasé de 80 de chaque côté
+      // le bas ne suit pas les tremblements du haut
+      final hem = [for (var i = 0; i <= 40; i++) h.at(h.len * i / 40, 1).dy];
+      expect(hem.reduce(math.max) - hem.reduce(math.min), lessThan(6));
+    }
+    // autour d'un rond : vers l'extérieur, dans les deux sens
+    for (final way in [1, -1]) {
+      final l = [for (var i = 0; i <= 60; i++) Offset(300 + 50 * math.cos(way * i * math.pi / 30), 300 + 50 * math.sin(way * i * math.pi / 30))];
+      final h = Hang.of(Path()..addPolygon(l, false), 20 * Hang.side(l), 0)!;
+      for (var i = 0; i <= 8; i++) {
+        expect((h.at(h.len * i / 8, 1) - const Offset(300, 300)).distance, closeTo(70, 4));
+      }
+    }
+    final s = Stroke(color: 0xFFEBC4C4, width: 34, tool: 'volant', drop: -120, flare: 12.5, pts: [1, 2, .5]);
+    final j = Stroke.fromJson(jsonDecode(jsonEncode(s.toJson())) as Map<String, dynamic>);
+    expect((j.drop, j.flare, mirrored(j, 300).drop), (-120, 12.5, 120));
+  });
+
+  test('le contour d’une zone garde sa forme et ses trous', () {
+    final p = outlineOf(Fill(color: 0, runs: [
+      for (var y = 10; y < 60; y++)
+        if (y >= 30 && y < 40) ...[y, 10, 29, y, 40, 59] else ...[y, 10, 59],
+    ]));
+    expect(p.getBounds(), const Rect.fromLTRB(10, 10, 60, 60));
+    expect((p.contains(const Offset(20, 35)), p.contains(const Offset(35, 35)), p.contains(const Offset(35, 50))), (true, false, true));
+  });
+
   testWidgets('les finitions de couture se dessinent et suivent leur trait', (tester) async {
     await tester.runAsync(() async {
       for (final (id, _, w, c) in seams) {

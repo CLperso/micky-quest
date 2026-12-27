@@ -66,6 +66,23 @@ class Desk extends ChangeNotifier {
   int seamColor(String id) => _seamColors[id] ?? seams.firstWhere((x) => x.$1 == id, orElse: () => seams.first).$4;
   static bool isSeam(String id) => seams.any((x) => x.$1 == id);
 
+  (String, List<Stroke>)? trim; // la dernière dentelle, volant ou franges posée (et son reflet) : on l'étire encore
+
+  /// Hauteur (négative : de l'autre côté) et évasement de la pièce qu'on vient de poser.
+  void stretch(double drop, double flare) {
+    final t = trim;
+    if (t == null) return;
+    for (var i = 0; i < t.$2.length; i++) {
+      final s = t.$2[i];
+      s.drop = i == 0 ? drop : -drop;
+      s.flare = flare;
+      s.width = drop.abs();
+      invalidateStroke(s);
+    }
+    _widths[t.$2.first.tool] = drop.abs();
+    notifyListeners();
+  }
+
   void toggleInside() {
     inside = !inside;
     notifyListeners();
@@ -250,6 +267,7 @@ class Desk extends ChangeNotifier {
 
   void setTool(String t) {
     if (isSeam(t)) seam = t;
+    trim = null;
     tool = t;
     placing = '';
     if (t != 'lasso') clearSel(notify: false);
@@ -277,6 +295,8 @@ class Desk extends ChangeNotifier {
 
   double widthOf(String nib) => _widths[nib] ?? nibOf(nib).width;
   void setWidth(String nib, double w) {
+    final t = trim?.$2.first;
+    if (t != null && t.tool == nib && t.width > 0) return stretch(t.drop.sign * w, t.flare * w / t.width);
     _widths[nib] = w;
     notifyListeners();
   }
