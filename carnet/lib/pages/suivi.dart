@@ -372,10 +372,10 @@ class ChartPainter extends CustomPainter {
     DateTime? pick(int i) => i >= 0 && i < d.length ? d[i] : null;
     switch (_look) {
       case _Look.line:
-        return pick(((o.dx - _left) / ((size.width - _left - _pad) / d.length)).floor());
+        return pick(((o.dx - _left) / ((size.width - _left - _pad) / d.length)).floor().clamp(0, d.length - 1));
       case _Look.bars:
       case _Look.dots:
-        return pick(((o.dx - _pad) / ((size.width - _pad * 2) / d.length)).floor());
+        return pick(((o.dx - _pad) / ((size.width - _pad * 2) / d.length)).floor().clamp(0, d.length - 1));
       case _Look.calendar:
         final c = (o.dx / (size.width / 7)).floor().clamp(0, 6);
         return pick((o.dy / 26).floor() * 7 + c - (d.first.weekday - 1));
