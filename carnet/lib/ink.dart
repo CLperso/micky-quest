@@ -582,14 +582,50 @@ void paintStroke(Canvas canvas, Stroke s, {bool dark = false}) {
 final _sewn = Expando<(int, double, ui.Picture)>();
 final _clips = Expando<Path>();
 
+final _cores = Expando<Path>();
+
+/// La même forme, rétrécie de [k] : le flou et l'estompe ne touchent pas au contour.
+Fill coreOf(Fill f, int k) {
+  final w = pageW.ceil(), h = pageH.ceil();
+  final m = Uint8List(w * h);
+  for (var i = 0; i + 2 < f.runs.length; i += 3) {
+    final y = f.runs[i];
+    if (y < 0 || y >= h) continue;
+    final a = f.runs[i + 1] + k, b = f.runs[i + 2] - k;
+    for (var x = max(0, a); x <= min(w - 1, b); x++) {
+      m[y * w + x] = 1;
+    }
+  }
+  final runs = <int>[];
+  for (var y = k; y < h - k; y++) {
+    for (var x = 0; x < w; x++) {
+      bool on(int x) {
+        for (var d = -k; d <= k; d++) {
+          if (m[(y + d) * w + x] == 0) return false;
+        }
+        return true;
+      }
+
+      if (m[y * w + x] == 0 || !on(x)) continue;
+      final a = x;
+      while (x + 1 < w && m[y * w + x + 1] == 1 && on(x + 1)) {
+        x++;
+      }
+      runs.addAll([y, a, x]);
+    }
+  }
+  return Fill(color: f.color, runs: runs);
+}
+
 /// Dessine sans sortir de la forme qui retient ce trait, s'il y en a une.
 void _kept(Canvas canvas, Stroke s, VoidCallback draw) {
   final f = s.clip;
   if (f == null) return draw();
   final t = s.ct;
+  final shape = s.soft ? _cores[f] ??= fillPath(coreOf(f, 4)) : fillPath(f);
   final path = _clips[s] ??= t == Stroke.still
-      ? fillPath(f)
-      : fillPath(f).transform((Matrix4.identity()
+      ? shape
+      : shape.transform((Matrix4.identity()
             ..translate(t[1], t[3])
             ..scale(t[0], t[2]))
           .storage);

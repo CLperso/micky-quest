@@ -904,6 +904,8 @@ void main() {
       int at(Uint8List p, int x, int y) => p[(y * 600 + x) * 4 + 3];
       var p = await look([s]);
       expect((at(p, 170, 150) > 0, at(p, 240, 150)), (true, 0));
+      final core = coreOf(f, 4); // le flou laisse le contour tranquille
+      expect((core.contains(const Offset(150, 150)), f.contains(const Offset(102, 150)), core.contains(const Offset(102, 150))), (true, true, false));
       // le reflet et le déplacement emportent la forme
       p = await look([mirrored(s, 300)]);
       expect((at(p, 430, 150) > 0, at(p, 340, 150)), (true, 0));
