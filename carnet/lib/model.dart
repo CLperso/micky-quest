@@ -459,7 +459,10 @@ class Stroke {
   String tool; // stylo, plume, feutre, pinceau, crayon, surligneur
   double angle; // angle du bec (plumes), en degrés ; pour le flou et l'estompe : leur force, de 5 à 100
   List<double> pts; // x, y, pression (triplets) ; pour le crayon, voir packLead
-  Stroke({required this.color, required this.width, this.angle = 45, String? tool, bool hl = false, List<double>? pts})
+  Fill? clip; // la forme dont ce trait ne sort pas (partagée entre les traits, jamais modifiée)
+  List<double> ct; // où est cette forme maintenant : x × ct0 + ct1, y × ct2 + ct3
+  static const still = [1.0, 0.0, 1.0, 0.0];
+  Stroke({required this.color, required this.width, this.angle = 45, String? tool, bool hl = false, List<double>? pts, this.clip, this.ct = still})
       : tool = tool ?? (hl ? 'surligneur' : 'stylo'),
         pts = pts ?? [];
 
@@ -467,6 +470,20 @@ class Stroke {
 
   /// Ce trait ne pose pas d'encre : il adoucit ce qui est dessous.
   bool get soft => tool == 'flou' || tool == 'estompe';
+
+  /// Une finition de couture : piqûre, dentelle, volant, boutons…
+  bool get seam => const {'piqure', 'surpiqure', 'zigzag', 'croix', 'zip', 'dentelle', 'volant', 'frange', 'croquet', 'perles', 'boutons'}.contains(tool);
+
+  /// Un vrai trait de dessin : il ferme une forme, et peut être de l'écriture.
+  bool get wall => !hl && !soft && !seam && !shading;
+
+  /// Le même trait avec d'autres points.
+  Stroke like(List<double> pts, {double? width}) => Stroke(color: color, width: width ?? this.width, tool: tool, angle: angle, pts: pts, clip: clip, ct: ct);
+
+  /// La forme qui le retient suit le trait quand on l'agrandit ([kx], [ky]) puis le déplace.
+  void moveClip(double kx, double dx, double ky, double dy) {
+    if (clip != null) ct = [ct[0] * kx, ct[1] * kx + dx, ct[2] * ky, ct[3] * ky + dy];
+  }
 
   /// Un ombrage au crayon couché : ni un contour, ni de l'écriture.
   bool get shading {
@@ -488,7 +505,7 @@ class Stroke {
 
   Map<String, dynamic> toJson() => {'c': color, 'w': width, 't': tool, 'h': hl, if (angle != 45) 'a': angle, 'p': pts.map((e) => (e * 10).roundToDouble() / 10).toList()};
 
-  Stroke copy() => Stroke(color: color, width: width, tool: tool, angle: angle, pts: [...pts]);
+  Stroke copy() => like([...pts]);
 }
 
 /// Un calque d'aide posé sur une page (calligraphie, lettrage, grille, image…), qu'on peut cacher ou retirer.
@@ -582,12 +599,44 @@ class InkPage {
 
   factory InkPage.fromJson(Map<String, dynamic> j) => InkPage(
         id: _s(j['id']),
-        strokes: j['s'] is List ? (j['s'] as List).map((e) => Stroke.fromJson(Map<String, dynamic>.from(e as Map))).toList() : [],
+        strokes: _strokes(j),
         fills: j['f'] is List ? (j['f'] as List).map((e) => Fill.fromJson(Map<String, dynamic>.from(e as Map))).toList() : [],
         mod: _i(j['mod']),
       );
 
-  Map<String, dynamic> toJson() => {'id': id, 's': strokes.map((e) => e.toJson()).toList(), 'f': fills.map((e) => e.toJson()).toList(), 'mod': mod};
+  static List<Stroke> _strokes(Map<String, dynamic> j) {
+    final clips = [if (j['k'] is List) for (final r in j['k'] as List) Fill(color: 0, runs: [for (final v in r as List) (v as num).toInt()])];
+    return [
+      if (j['s'] is List)
+        for (final e in j['s'] as List)
+          () {
+            final m = Map<String, dynamic>.from(e as Map);
+            final s = Stroke.fromJson(m);
+            final k = m['m'];
+            if (k is int && k >= 0 && k < clips.length) {
+              s.clip = clips[k];
+              if (m['mt'] is List && (m['mt'] as List).length == 4) s.ct = [for (final v in m['mt'] as List) (v as num).toDouble()];
+            }
+            return s;
+          }(),
+    ];
+  }
+
+  /// Les formes qui retiennent des traits sont écrites une seule fois, à part (« k »).
+  Map<String, dynamic> toJson() {
+    final clips = <Fill>[];
+    int at(Fill f) {
+      final i = clips.indexWhere((x) => identical(x, f));
+      if (i >= 0) return i;
+      clips.add(f);
+      return clips.length - 1;
+    }
+
+    final s = [
+      for (final e in strokes) {...e.toJson(), if (e.clip != null) 'm': at(e.clip!), if (e.clip != null && e.ct != Stroke.still) 'mt': e.ct},
+    ];
+    return {'id': id, 's': s, if (clips.isNotEmpty) 'k': [for (final c in clips) c.runs], 'f': fills.map((e) => e.toJson()).toList(), 'mod': mod};
+  }
 }
 
 /// Une zone remplie au pot de peinture : des segments horizontaux (y, x0, x1).

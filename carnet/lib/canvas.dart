@@ -15,6 +15,7 @@ import 'model.dart';
 import 'stickers.dart';
 import 'store.dart';
 import 'theme.dart';
+import 'seams.dart';
 import 'tissus.dart';
 
 const pageW = 600.0;
@@ -59,6 +60,17 @@ class Desk extends ChangeNotifier {
 
   // ----- atelier de création -----
   bool mirror = false; // chaque trait est reflété
+  bool inside = false; // un trait ne sort pas de la forme où il commence
+  final Map<String, int> _seamColors = {}; // chaque finition de couture garde sa couleur
+  String seam = 'piqure'; // la dernière choisie
+  int seamColor(String id) => _seamColors[id] ?? seams.firstWhere((x) => x.$1 == id, orElse: () => seams.first).$4;
+  static bool isSeam(String id) => seams.any((x) => x.$1 == id);
+
+  void toggleInside() {
+    inside = !inside;
+    notifyListeners();
+  }
+
   String panel = ''; // panneau ouvert : photos, tissus (dans tous les modes), calques, sil (en dessinant)
   String fabric = ''; // tissu choisi pour le pot de peinture ('' = la couleur, 'none' = vider)
   Fabric? look; // ce tissu, avec mes réglages du moment
@@ -237,6 +249,7 @@ class Desk extends ChangeNotifier {
   }
 
   void setTool(String t) {
+    if (isSeam(t)) seam = t;
     tool = t;
     placing = '';
     if (t != 'lasso') clearSel(notify: false);
@@ -249,6 +262,11 @@ class Desk extends ChangeNotifier {
   }
 
   void setColor(int c) {
+    if (isSeam(tool)) {
+      _seamColors[tool] = c;
+      notifyListeners();
+      return;
+    }
     penColor = c;
     fabric = '';
     look = null;
@@ -683,7 +701,7 @@ Future<List<String>?> recognizeInk(Store store, Desk desk, String page) async {
   final ink = store.inks[page];
   if (ink == null) return [];
   final from = (desk.inkFrom[page] ?? 0).clamp(0, ink.strokes.length);
-  final todo = ink.strokes.sublist(from).where((s) => !s.hl && !s.soft && !s.shading).toList();
+  final todo = ink.strokes.sublist(from).where((s) => s.wall && s.clip == null).toList();
   if (todo.isEmpty) return [];
   try {
     const lang = 'fr';

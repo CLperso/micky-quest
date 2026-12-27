@@ -77,10 +77,11 @@ Future<FreePage?> sheetOfSix(Store store, FreePage p, String page) async {
   for (var i = 0; i < cols * rows; i++) {
     final c = Offset(m + cw * (i % cols + .5), m + ch * (i ~/ cols + .5));
     for (final s in src) {
-      out.add(Stroke(color: s.color, width: s.soft ? s.width * k : max(.9, s.width * max(k, .55)), tool: s.tool, angle: s.angle, pts: [
+      out.add(s.like([
         for (var j = 0; j < s.pts.length; j++)
           switch (j % 3) { 0 => c.dx + (s.pts[j] - b.center.dx) * k, 1 => c.dy + (s.pts[j] - b.center.dy) * k, _ => s.pts[j] },
-      ]));
+      ], width: s.soft || s.seam ? s.width * k : max(.9, s.width * max(k, .55)))
+        ..moveClip(k, c.dx - b.center.dx * k, k, c.dy - b.center.dy * k));
     }
   }
   store.inks[key] = InkPage(id: key, strokes: out);
