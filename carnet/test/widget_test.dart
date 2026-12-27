@@ -11,6 +11,7 @@ import 'package:carnet_micky/couture.dart';
 import 'package:carnet_micky/silhouettes.dart';
 import 'package:carnet_micky/stickers.dart';
 import 'package:carnet_micky/canvas.dart';
+import 'package:carnet_micky/group.dart';
 import 'package:carnet_micky/index.dart';
 import 'package:carnet_micky/ink.dart';
 import 'package:carnet_micky/kit.dart';
@@ -951,6 +952,53 @@ void main() {
     ]));
     expect(p.getBounds(), const Rect.fromLTRB(10, 10, 60, 60));
     expect((p.contains(const Offset(20, 35)), p.contains(const Offset(35, 35)), p.contains(const Offset(35, 50))), (true, false, true));
+  });
+
+  testWidgets('plusieurs éléments se déplacent, se raccourcissent et se suppriment ensemble', (tester) async {
+    final store = Store();
+    await tester.runAsync(() async {
+      await store.load();
+      const page = 'free:groupe';
+      final a = await store.addDeco(Deco(page: page, type: 'frame', x: 150, y: 200, w: 100, h: 80));
+      final b = await store.addDeco(Deco(page: page, type: 'image', x: 150, y: 400, w: 60, h: 60));
+      final far = await store.addDeco(Deco(page: page, type: 'frame', x: 480, y: 700, w: 100, h: 80));
+      final s = Stroke(color: 0xFF000000, width: 2, tool: 'bille', pts: [for (var x = 120.0; x <= 180; x += 5) ...[x, 300, .5]]);
+      final f = Fill(color: 0xFFFF0000, runs: [for (var y = 290; y < 310; y++) ...[y, 120, 179]]);
+      store.ink(page)
+        ..strokes.add(s)
+        ..fills.add(f);
+      final g = Group.inside(store, page, const [Offset(60, 100), Offset(260, 100), Offset(260, 500), Offset(60, 500)]);
+      expect(g.decos, {a.id, b.id});
+      expect((g.strokes.length, g.fills.length), (1, 1));
+      store.snapshot(page);
+      final box = g.box(store)!;
+      final h = Haul(store, g, box);
+      h.apply(store, 1, 1, const Offset(0, 100));
+      expect((a.y, b.y, s.pts[1], store.ink(page).fills.single.box.top, far.y), (300, 500, 400, 390, 700));
+      // raccourci de moitié : le cadre s'aplatit, l'image garde ses proportions, tout se rapproche
+      h.apply(store, 1, .5, Offset.zero);
+      expect((a.w, a.h, b.w, b.h), (100, 40, 30, 30));
+      expect(b.y - a.y, closeTo(100, .01));
+      expect(g.box(store)!.height, closeTo(box.height / 2, 12));
+      expect(store.ink(page).fills.single.box.height, closeTo(10, 1));
+      expect(Group.all(store, page).decos.length, 3);
+      await store.undo();
+      expect(g.alive(store).strokes, isEmpty); // les traits annulés sont d'autres objets : le groupe s'oublie
+      expect((store.decos[a.id]!.y, store.ink(page).strokes.single.pts[1]), (200, 300));
+    });
+  });
+
+  test('repasser sur l’écriture change sa couleur là où l’on passe', () {
+    Stroke line() => Stroke(color: 0xFF000000, width: 2, tool: 'bille', pts: [for (var x = 0.0; x <= 100; x += 5) ...[x, 50, .5]]);
+    final l = [line()];
+    expect(recolor(l, const Offset(50, 50), 12, 0xFFCC0000), 1);
+    expect([for (final s in l) s.color], [0xFF000000, 0xFFCC0000, 0xFF000000]);
+    expect(l[0].pts[l[0].pts.length - 3], l[1].pts[0]); // aucun trou à la jointure
+    expect((l.first.pts.first, l.last.pts[l.last.pts.length - 3]), (0, 100));
+    expect(recolor(l, const Offset(50, 50), 12, 0xFFCC0000), 0);
+    final w = [line()];
+    recolor(w, const Offset(50, 50), 12, 0xFFCC0000, whole: true);
+    expect((w.length, w.single.color), (1, 0xFFCC0000));
   });
 
   testWidgets('les finitions de couture se dessinent et suivent leur trait', (tester) async {
