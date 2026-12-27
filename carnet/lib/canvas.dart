@@ -325,6 +325,18 @@ class Desk extends ChangeNotifier {
     notifyListeners();
   }
 
+  double tintSize = 14; // pour recolorer l'écriture
+  bool tintWhole = true; // le trait touché en entier, ou seulement là où l'on passe
+  void setTint(double v) {
+    tintSize = v;
+    notifyListeners();
+  }
+
+  void toggleTintWhole() {
+    tintWhole = !tintWhole;
+    notifyListeners();
+  }
+
   void toggleEraseWhole() {
     eraseWhole = !eraseWhole;
     notifyListeners();

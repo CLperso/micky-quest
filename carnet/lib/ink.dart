@@ -965,6 +965,14 @@ int recolor(List<Stroke> strokes, Offset o, double r, int color, {bool whole = f
       continue;
     }
     // on coupe là où la couleur change ; les morceaux partagent leur point de coupe, sans trou
+    // (la ligne déjà adoucie sert de tracé : la coupure ne fait pas de cassure)
+    final line = centerLine(s);
+    if (line.length == m) {
+      for (var i = 0; i < m; i++) {
+        s.pts[i * 3] = line[i].dx;
+        s.pts[i * 3 + 1] = line[i].dy;
+      }
+    }
     final parts = <Stroke>[];
     var a = 0;
     for (var i = 1; i <= m; i++) {
@@ -1500,7 +1508,7 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
     }
     if (_tinting != null) {
       // un geste rapide ne saute aucune lettre
-      final a = _tinting!, n = max(1, ((pos - a).distance / desk.eraserSize).ceil());
+      final a = _tinting!, n = max(1, ((pos - a).distance / desk.tintSize).ceil());
       for (var i = 1; i <= n; i++) {
         _tint(Offset.lerp(a, pos, i / n)!, store, desk);
       }
@@ -1606,8 +1614,8 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
   void _tint(Offset o, Store store, Desk desk) {
     final axis = _axis(store, desk);
     final l = _strokes(store);
-    var n = recolor(l, o, desk.eraserSize, desk.penColor, whole: desk.eraseWhole);
-    if (axis != null) n += recolor(l, Offset(2 * axis - o.dx, o.dy), desk.eraserSize, desk.penColor, whole: desk.eraseWhole);
+    var n = recolor(l, o, desk.tintSize, desk.penColor, whole: desk.tintWhole);
+    if (axis != null) n += recolor(l, Offset(2 * axis - o.dx, o.dy), desk.tintSize, desk.penColor, whole: desk.tintWhole);
     if (n == 0) return;
     _tinted = true;
     setState(() => _version++);
@@ -1888,12 +1896,12 @@ class PenBar extends StatelessWidget {
                   Text(desk.tool == 'gomme' ? 'GOMME' : rub ? 'TAILLE' : hanging ? 'HAUTEUR' : soft ? 'TAILLE' : 'ÉPAISSEUR', style: body(9.5, pal.soft, w: FontWeight.w800)),
                   Expanded(
                     child: Slider(
-                      value: rub ? desk.eraserSize : hanging ? sqrt(min(500, desk.widthOf(desk.tool))) : desk.widthOf(desk.tool == 'forme' ? 'feutre' : desk.tool),
+                      value: rub ? (desk.tool == 'gomme' ? desk.eraserSize : desk.tintSize) : hanging ? sqrt(min(500, desk.widthOf(desk.tool))) : desk.widthOf(desk.tool == 'forme' ? 'feutre' : desk.tool),
                       min: soft ? 8 : hanging ? 2.5 : rub ? 4 : 0.8,
                       // course courte pour les stylos fins : le réglage est plus précis
                       max: soft ? 110 : rub ? 40 : sewing && nibOf(desk.tool).width >= 5 ? (hanging ? sqrt(500) : 70) : (desk.tool == 'forme' || nibOf(desk.tool).width >= 5 ? 30 : 10),
                       activeColor: pal.acc,
-                      onChanged: (v) => rub ? desk.setEraser(v) : desk.setWidth(desk.tool == 'forme' ? 'feutre' : desk.tool, hanging ? v * v : v),
+                      onChanged: (v) => rub ? (desk.tool == 'gomme' ? desk.setEraser(v) : desk.setTint(v)) : desk.setWidth(desk.tool == 'forme' ? 'feutre' : desk.tool, hanging ? v * v : v),
                     ),
                   ),
                   if (soft) ...[
@@ -1914,9 +1922,9 @@ class PenBar extends StatelessWidget {
                   if (rub)
                     ChoiceChip(
                       visualDensity: VisualDensity.compact,
-                      label: Text(desk.eraseWhole ? 'trait entier' : desk.tool == 'gomme' ? 'précise' : 'là où je passe', style: body(10, pal.ink)),
+                      label: Text((desk.tool == 'gomme' ? desk.eraseWhole : desk.tintWhole) ? 'trait entier' : desk.tool == 'gomme' ? 'précise' : 'là où je passe', style: body(10, pal.ink)),
                       selected: true,
-                      onSelected: (_) => desk.toggleEraseWhole(),
+                      onSelected: (_) => desk.tool == 'gomme' ? desk.toggleEraseWhole() : desk.toggleTintWhole(),
                     ),
                 ]),
               ),
