@@ -1454,6 +1454,23 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
     _redraw();
   }
 
+  void _add(PointerEvent e) {
+    final p = isPen(e) && e.pressure > 0 ? e.pressure.clamp(0.05, 1.0) : 0.5;
+    _cur!.pts.addAll([e.localPosition.dx, e.localPosition.dy, _cur!.tool == 'crayon' ? packLead(p.toDouble(), isPen(e) ? e.tilt * 180 / pi : 0) : p.toDouble()]);
+    _hang(_cur!);
+    invalidateStroke(_cur!);
+    if (_hold?.isActive != true || (e.localPosition - _still).distance > 3) {
+      _still = e.localPosition;
+      _hold?.cancel();
+      _hold = Timer(const Duration(milliseconds: 550), _straighten);
+    }
+    if (isPen(e)) {
+      _tail.add((e.timeStamp, e.localPosition));
+      if (_tail.length > 24) _tail.removeAt(0);
+    }
+    _redraw(); // certaines encres se mélangent à ce qui est dessous : la page est alors redessinée
+  }
+
   void _move(PointerMoveEvent e, Store store, Desk desk) {
     if (e.pointer != _pointer) return;
     final pos = e.localPosition;
