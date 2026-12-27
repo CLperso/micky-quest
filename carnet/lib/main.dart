@@ -848,7 +848,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             },
             child: Scaffold(
             backgroundColor: pal.desk,
-            floatingActionButton: desk.mode == Mode.use && !styleOpen && !atelier
+            floatingActionButton: desk.mode == Mode.use && !styleOpen && !atelier && tab != tTrack
                 ? FloatingActionButton(
                     tooltip: 'Noter vite (Ctrl + K)',
                     backgroundColor: pal.acc,

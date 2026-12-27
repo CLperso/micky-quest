@@ -11,7 +11,7 @@ import 'tracks.dart';
 /// La couleur d'un suivi, assez soutenue pour se lire sur le papier.
 Color trackColor(Tracker t, Pal pal) {
   final c = HSLColor.fromColor(Color(t.color));
-  return (pal.dark ? c.withLightness(max(c.lightness, .62)) : c.withLightness(min(c.lightness, .6)).withSaturation(max(c.saturation, c.saturation < .06 ? 0 : .34))).toColor();
+  return (pal.dark ? c.withLightness(max(c.lightness, .62)) : c.withLightness(min(c.lightness, .4 + c.saturation * .5)).withSaturation(min(1, c.saturation * 1.12))).toColor();
 }
 
 /// Les mots de 1 à 5 (ou de 0 à 3 pour les règles).
@@ -463,7 +463,7 @@ class ChartPainter extends CustomPainter {
           _text(canvas, _tick(i), Offset(x(i), size.height - 9), ink: tick(i));
         }
       case _Look.bars:
-        _bars(canvas, size, v, [for (var i = 0; i < n; i++) _tick(i)], goal: goal, ticks: [for (var i = 0; i < n; i++) tick(i)], says: span == Span.week ? (x) => t.type == 'duration' ? fmtMin(x.round()) : '${x.round()}' : null);
+        _bars(canvas, size, v, [for (var i = 0; i < n; i++) _tick(i)], goal: goal, ticks: [for (var i = 0; i < n; i++) tick(i)], says: span == Span.week ? (x) => t.type == 'duration' && x > 0 ? fmtMin(x.round()) : '${x.round()}' : null);
       case _Look.months:
         final m = stats.months(t);
         final days = t.type == 'yesno' || t.type == 'text';
