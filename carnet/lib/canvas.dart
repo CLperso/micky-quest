@@ -683,7 +683,7 @@ Future<List<String>?> recognizeInk(Store store, Desk desk, String page) async {
   final ink = store.inks[page];
   if (ink == null) return [];
   final from = (desk.inkFrom[page] ?? 0).clamp(0, ink.strokes.length);
-  final todo = ink.strokes.sublist(from).where((s) => !s.hl && !s.soft).toList();
+  final todo = ink.strokes.sublist(from).where((s) => !s.hl && !s.soft && !s.shading).toList();
   if (todo.isEmpty) return [];
   try {
     const lang = 'fr';
