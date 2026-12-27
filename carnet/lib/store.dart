@@ -73,6 +73,7 @@ class Store extends ChangeNotifier {
     }
     if (habits.isEmpty && goals.isEmpty && entries.isEmpty) _seed();
     if (trackers.isEmpty) _seedTrackers();
+    _seedSuivi();
     trackers['anxiety']?.low = true;
     _migrateColls();
     _seedNotebooks();
@@ -423,6 +424,65 @@ class Store extends ChangeNotifier {
     }
   }
 
+  /// L'onglet Suivi commence avec quelques questions ; les autres suivis et leurs réponses restent dans la liste.
+  /// Une seule fois : ce qui est réglé ensuite, ici ou sur l'autre appareil, est plus récent et l'emporte.
+  void _seedSuivi() {
+    if (trackers.containsKey('create')) return;
+    trackers['create'] = Tracker(id: 'create', name: 'J’ai créé quelque chose', type: 'yesno', group: 'moi', color: _sky, order: 5, mod: 1);
+    const start = ['mood', 'energy', 'sleep', 'work', 'move'];
+    for (final t in trackers.values.where((t) => t.id != 'create')) {
+      final i = start.indexOf(t.id);
+      t.active = i >= 0;
+      t.order = i >= 0 ? i.toDouble() : t.order + 100;
+      if (t.id == 'move' && t.name == 'Mouvement') t.name = 'J’ai bougé';
+      if (t.id == 'work' && t.name == 'Temps de travail') t.name = 'Temps pro';
+      t.mod++;
+    }
+    // les anciennes habitudes, avec ce qui avait été coché
+    for (final (i, h) in habits.values.where((h) => !h.del).toList().indexed) {
+      trackers['h:${h.id}'] = Tracker(id: 'h:${h.id}', name: '${h.emoji} ${h.name}'.trim(), type: 'yesno', group: 'moi', color: _sage, active: false, order: 200.0 + i, mod: 1);
+    }
+  }
+
+  /// La réponse d'un jour, en chiffre (oui = 1, non = 0). Null : pas répondu.
+  num? answer(String day, Tracker t) {
+    final l = logs[day];
+    if (l == null) return null;
+    final v = tval(day, t.id);
+    switch (t.type) {
+      case 'yesno':
+        return v == true ? 1 : (v == false ? 0 : null);
+      case 'text':
+        return v is String && v.trim().isNotEmpty ? 1 : null;
+      case 'faces':
+      case 'scale':
+        return v is num && v > 0 ? v : null;
+    }
+    if (v is! num) return null;
+    // zéro peut vouloir dire « rien » ou « pas répondu »
+    if (v == 0 && (t.id == 'period' || t.id == 'work') && l.vals['ans:${t.id}'] != true) return null;
+    return v;
+  }
+
+  /// Retire la réponse d'un jour.
+  Future<void> clearTval(String day, String id) async {
+    final l = log(day);
+    switch (id) {
+      case 'mood':
+        l.mood = 0;
+      case 'energy':
+        l.energy = 0;
+      case 'period':
+        l.period = 0;
+      case 'work':
+        l.proMin = 0;
+    }
+    l.vals.remove('ans:$id');
+    if (id.startsWith('h:')) l.habits.remove(id.substring(2));
+    l.vals.remove(id);
+    await touchLog(l);
+  }
+
   List<Tracker> get activeTrackers => trackers.values.where((t) => !t.del && t.active).toList()..sort((a, b) => a.order.compareTo(b.order));
   List<Tracker> get allTrackers => trackers.values.where((t) => !t.del).toList()..sort((a, b) => a.order.compareTo(b.order));
 
@@ -440,10 +500,12 @@ class Store extends ChangeNotifier {
       case 'work':
         return l.proMin;
     }
+    if (id.startsWith('h:') && l.habits.contains(id.substring(2))) return true;
     return l.vals[id];
   }
 
   Future<void> setTval(String day, String id, dynamic v) async {
+    if (id.startsWith('h:') && v is bool) return setHabitAnswer(day, id.substring(2), v);
     final l = log(day);
     int n(dynamic x) => x is num ? x.toInt() : int.tryParse('$x') ?? 0;
     switch (id) {
@@ -585,6 +647,7 @@ class Store extends ChangeNotifier {
     for (final n in [
       Notebook(id: 'agenda', title: 'Agenda', sub: '${DateTime.now().year}', kind: 'agenda', color: 0xFFC07A55, order: 1, mod: 1),
       Notebook(id: 'journal', title: 'Journal', sub: 'privé', kind: 'journal', color: 0xFF9CA88A, order: 2, mod: 1),
+      Notebook(id: 'suivi', title: 'Suivi', sub: 'mes jours en graphiques', kind: 'suivi', color: 0xFFB9A3B0, order: 2.5, mod: 1),
       Notebook(id: 'pages', title: 'Mes pages', sub: 'idées & listes', kind: 'pages', color: 0xFFB79E86, order: 3, mod: 1),
     ]) {
       notebooks.putIfAbsent(n.id, () => n);

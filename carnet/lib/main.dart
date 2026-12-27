@@ -21,7 +21,7 @@ import 'pages/shelf.dart';
 import 'pages/future.dart';
 import 'pages/goals.dart';
 import 'pages/journal.dart';
-import 'pages/tracks.dart';
+import 'pages/suivi.dart';
 import 'pages/week.dart' show isoWeek;
 import 'store.dart';
 import 'style_panel.dart';
@@ -85,12 +85,12 @@ const appVersion = String.fromEnvironment('VERSION', defaultValue: 'dev');
 
 // onglets de l'agenda
 const tCover = 0, tDay = 1, tWeek = 2, tMonth = 3, tFuture = 4, tGoals = 5, tColls = 6, tPages = 7, tTrack = 8, tJournal = 9, tLib = 10;
-const tabNames = ['Couverture', 'Jour', 'Semaine', 'Mois', 'Futur', 'Objectifs', 'Collections', 'Pages', 'Suivis', 'Journal', 'Bibliothèque'];
+const tabNames = ['Couverture', 'Jour', 'Semaine', 'Mois', 'Futur', 'Objectifs', 'Collections', 'Pages', 'Suivi', 'Journal', 'Bibliothèque'];
 
 /// Les vues d'un carnet. Elles se choisissent dans l'en-tête : sur le carnet, il n'y a que
-/// trois onglets (Bibliothèque, Journal, Agenda).
-List<int> viewsFor(String kind) => switch (kind) { 'agenda' => [tDay, tWeek, tMonth, tFuture], 'journal' => [tJournal], _ => [tPages] };
-List<int> moreViewsFor(String kind) => kind == 'agenda' ? [tTrack, tGoals, tCover] : [tCover];
+/// quatre onglets (Bibliothèque, Journal, Agenda, Suivi).
+List<int> viewsFor(String kind) => switch (kind) { 'agenda' => [tDay, tWeek, tMonth, tFuture], 'journal' => [tJournal], 'suivi' => [tTrack], _ => [tPages] };
+List<int> moreViewsFor(String kind) => kind == 'agenda' ? [tGoals, tCover] : [tCover];
 bool dayTab(int t) => t == tDay || t == tTrack || t == tJournal;
 
 class Shell extends StatefulWidget {
@@ -112,7 +112,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   String freeSel = '';
   int narrowPage = 0;
   bool styleOpen = false;
-  bool flowersMonth = false;
+  Span span = Span.week; // période des graphiques
   bool jrnOpen = false; // journal déverrouillé
   int jrnSpread = 1; // double page regardée, dans la journée
   int _swipeDir = 0;
@@ -213,9 +213,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       jrnSpread = 1;
       desk.select('');
       desk.clearSel(notify: false);
-      tab = switch (n.kind) { 'agenda' => tDay, 'journal' => tJournal, _ => tPages };
+      tab = switch (n.kind) { 'agenda' => tDay, 'journal' => tJournal, 'suivi' => tTrack, _ => tPages };
       desk.panel = '';
-      if (n.kind == 'agenda') day = dateOnly(DateTime.now());
+      if (n.kind == 'agenda' || n.kind == 'suivi') day = dateOnly(DateTime.now());
       narrowPage = 0;
     });
   }
@@ -335,10 +335,14 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       switch (p[0]) {
         case 'day':
         case 'track':
-          nbId = 'agenda';
+          nbId = p[0] == 'day' ? 'agenda' : 'suivi';
           day = parseDay(p[1]);
           tab = p[0] == 'day' ? tDay : tTrack;
           narrowPage = key.endsWith(':R') ? 1 : 0;
+        case 'suivi':
+          nbId = 'suivi';
+          tab = tTrack;
+          narrowPage = p[1] == 'R' ? 1 : 0;
         case 'week':
           nbId = 'agenda';
           day = parseDay(p[1]);
@@ -466,14 +470,14 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         );
       case tTrack:
         final k = dayKey(day);
-        final fk = flowersMonth ? 'flowers:m:${monthKey(day)}' : 'flowers:w:${dayKey(mondayOf(day))}';
+        // les décorations restent d'un jour à l'autre ; les réponses, elles, changent
         return (
-          'track:$k:L',
-          EveningQuestions(key: ValueKey('eq$k'), day: k),
-          fk,
-          FlowersPage(key: ValueKey(fk), day: k, month: flowersMonth, onView: (v) => setState(() => flowersMonth = v)),
-          'Ce soir',
-          'Fleurs'
+          'suivi:L',
+          DayQuestions(key: ValueKey('dq$k'), day: k),
+          'suivi:R',
+          TrackCharts(day: day, span: span, onSpan: (s) => setState(() => span = s), onDay: (d) => setState(() => day = dateOnly(d))),
+          'Ma journée',
+          'Graphiques'
         );
       case tJournal:
         final k = dayKey(day);
@@ -902,7 +906,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                           : dayTab(tab) && !locked
                           ? DayStrip(
                               day: day,
-                              pagePrefix: tab == tJournal ? jrnPrefix : (tab == tTrack ? 'track' : 'day'),
+                              pagePrefix: tab == tJournal ? jrnPrefix : (tab == tTrack ? 'suivi' : 'day'),
                               onPick: (d) => setState(() {
                                 _swipeDir = d.isAfter(day) ? 1 : -1;
                                 day = d;
@@ -1035,9 +1039,9 @@ class _Planner extends StatelessWidget {
       scrollDirection: Axis.horizontal,
       child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
         bookTab('Bibliothèque', book.isEmpty, pal.card, onLibrary),
-        for (final (i, id) in const ['journal', 'agenda'].indexed) bookTab(store.notebooks[id]?.title ?? id, book == id, tabs[i + 1], () => onBook(id)),
+        for (final (i, id) in const ['journal', 'agenda', 'suivi'].indexed) bookTab(store.notebooks[id]?.title ?? id, book == id, tabs[i + 1], () => onBook(id)),
         // un autre carnet : son onglet n'apparaît que lorsqu'il est ouvert
-        if (store.notebooks[book] case final n? when book != 'journal' && book != 'agenda') bookTab(n.title, true, Color.lerp(Color(n.color), pal.card, .45)!, () => onBook(book)),
+        if (store.notebooks[book] case final n? when !const {'journal', 'agenda', 'suivi'}.contains(book)) bookTab(n.title, true, Color.lerp(Color(n.color), pal.card, .45)!, () => onBook(book)),
       ]),
     );
 

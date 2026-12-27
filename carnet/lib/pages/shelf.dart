@@ -217,7 +217,7 @@ class NotebookDetail extends StatelessWidget {
     final pal = palOf(context);
     final n = store.notebooks[id];
     if (n == null || n.del) return const SizedBox.expand();
-    final base = const {'agenda', 'journal', 'pages'}.contains(n.id);
+    final base = const {'agenda', 'journal', 'suivi', 'pages'}.contains(n.id);
     Widget row(String label, Widget child) => Padding(
           padding: const EdgeInsets.only(top: 14),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Label(label, pal.soft), const SizedBox(height: 6), child]),
