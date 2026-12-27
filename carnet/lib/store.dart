@@ -713,6 +713,11 @@ class Store extends ChangeNotifier {
     if (_undo.length > 60) _undo.removeAt(0);
   }
 
+  /// Oublie la dernière étape retenue (elle n'a rien changé).
+  void forget() {
+    if (_undo.isNotEmpty) _undo.removeLast();
+  }
+
   bool get canUndo => _undo.isNotEmpty;
 
   Future<void> undo() async {

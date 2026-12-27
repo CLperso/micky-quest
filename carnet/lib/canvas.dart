@@ -9,6 +9,7 @@ import 'package:google_mlkit_digital_ink_recognition/google_mlkit_digital_ink_re
 
 import 'art.dart';
 import 'guides.dart';
+import 'group.dart';
 import 'ink.dart';
 import 'kit.dart';
 import 'model.dart';
@@ -42,9 +43,10 @@ class Desk extends ChangeNotifier {
   double eraserSize = 12;
   bool eraseWhole = false;
   final Map<String, int> inkFrom = {}; // page → premier trait pas encore converti en texte
-  String selPage = '';
-  List<Stroke> sel = [];
-  Rect? _selBox;
+  Group? group; // plusieurs éléments pris ensemble
+  bool grabbing = false; // en décorant : on entoure au lieu de toucher un par un
+  bool hauling = false; // le groupe est en train de bouger
+  bool get grouping => mode == Mode.pen && tool == 'lasso' || mode == Mode.deco && grabbing;
 
   bool textEraser = false; // gomme à texte (mode ✋)
   bool autoText = true; // en mode ✏️, l'écriture sur une liste devient du texte
@@ -137,6 +139,7 @@ class Desk extends ChangeNotifier {
     mode = Mode.pen;
     selected = '';
     washi = null;
+    grabbing = false;
     clearSel(notify: false);
     notifyListeners();
   }
@@ -243,12 +246,14 @@ class Desk extends ChangeNotifier {
     textEraser = false;
     selected = '';
     washi = null;
+    grabbing = false;
     clearSel(notify: false);
     notifyListeners();
   }
 
   void select(String id) {
     selected = id;
+    if (id.isNotEmpty) grabbing = false;
     notifyListeners();
   }
 
@@ -261,6 +266,8 @@ class Desk extends ChangeNotifier {
   void arm(Map<String, dynamic>? w) {
     washi = w;
     selected = '';
+    grabbing = false;
+    group = null;
     notifyListeners();
   }
 
@@ -323,24 +330,30 @@ class Desk extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setSel(String page, List<Stroke> l) {
-    selPage = page;
-    sel = l;
-    _selBox = l.isEmpty ? null : strokesBounds(l);
+  void grab(Group? g) {
+    group = g;
     notifyListeners();
   }
 
-  void refreshSel() {
-    _selBox = sel.isEmpty ? null : strokesBounds(sel);
+  /// Passe à la sélection de plusieurs éléments (en partant de [g]), en décorant.
+  void startGroup([Group? g]) {
+    grabbing = true;
+    group = g;
+    selected = '';
+    washi = null;
     notifyListeners();
   }
 
-  Rect? selBox(String page) => page == selPage ? _selBox : null;
+  void stopGroup() {
+    grabbing = false;
+    group = null;
+    if (tool == 'lasso') tool = 'bille';
+    notifyListeners();
+  }
 
   void clearSel({bool notify = true}) {
-    sel = [];
-    selPage = '';
-    _selBox = null;
+    group = null;
+    hauling = false;
     if (notify) notifyListeners();
   }
 
@@ -549,6 +562,7 @@ class _PageSheetState extends State<PageSheet> {
       Positioned.fill(child: GuideLayer(page: widget.pageKey)),
       // encre
       Positioned.fill(child: InkLayer(pageKey: widget.pageKey)),
+      Positioned.fill(child: GroupLayer(page: widget.pageKey)),
       // marque-pages (rubans en haut de la page)
       if (!widget.bare || widget.pageKey.startsWith('free:'))
         Positioned(top: -6, right: 70, child: BookmarkRibbons(page: widget.pageKey, active: desk.mode == Mode.use)),
@@ -1668,6 +1682,7 @@ class _DecoBar extends StatelessWidget {
               d.style['font'] = d.style['font'] == 'title' ? 'hand' : 'title';
               store.touchDeco(d);
             }),
+          b('En sélectionner d’autres', Icons.highlight_alt_rounded, () => desk.startGroup(Group(d.page, decos: {d.id}))),
           b('Devant', Icons.flip_to_front_rounded, () => store.toFront(d, true)),
           b('Derrière', Icons.flip_to_back_rounded, () => store.toFront(d, false)),
           b('Dupliquer', Icons.copy_rounded, () async {

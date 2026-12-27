@@ -500,6 +500,22 @@ class _AtelierState extends State<Atelier> {
               ),
           ]),
         ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+          child: SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: pal.ink,
+                backgroundColor: desk.grabbing ? pal.tint : null,
+                side: BorderSide(color: desk.grabbing ? pal.acc : pal.line),
+              ),
+              onPressed: () => desk.grabbing ? desk.stopGroup() : desk.startGroup(),
+              icon: const Icon(Icons.highlight_alt_rounded, size: 19),
+              label: Text(desk.grabbing ? 'Fini' : 'Sélectionner plusieurs éléments', overflow: TextOverflow.ellipsis),
+            ),
+          ),
+        ),
         const Divider(height: 1),
         Expanded(child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(14, 6, 14, 24), child: content)),
       ]),

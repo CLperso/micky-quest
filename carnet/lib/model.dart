@@ -1,4 +1,4 @@
-import 'dart:ui' show Offset;
+import 'dart:ui' show Offset, Rect;
 import 'dart:math';
 
 String newId() => DateTime.now().microsecondsSinceEpoch.toRadixString(36) + Random().nextInt(1 << 30).toRadixString(36);
@@ -657,6 +657,33 @@ class Fill {
       Fill(color: _i(j['c'], 0xFFD7A6A8), runs: j['r'] is List ? (j['r'] as List).map((e) => (e as num).toInt()).toList() : [], tex: _s(j['x']), scale: _d(j['k'], 1));
   Map<String, dynamic> toJson() => {'c': color, 'r': runs, if (tex.isNotEmpty) 'x': tex, if (scale != 1) 'k': scale};
   Fill copy() => Fill(color: color, runs: [...runs], tex: tex, scale: scale);
+
+  Rect get box {
+    var l = double.infinity, t = double.infinity, r = -double.infinity, b = -double.infinity;
+    for (var i = 0; i + 2 < runs.length; i += 3) {
+      t = min(t, runs[i].toDouble());
+      b = max(b, runs[i] + 1.0);
+      l = min(l, runs[i + 1].toDouble());
+      r = max(r, runs[i + 2] + 1.0);
+    }
+    return l > r ? Rect.zero : Rect.fromLTRB(l, t, r, b);
+  }
+
+  /// La même couleur versée, agrandie puis déplacée : x × [kx] + [dx], y × [ky] + [dy].
+  Fill moved(double kx, double dx, double ky, double dy) {
+    final rows = <int, List<int>>{};
+    for (var i = 0; i + 2 < runs.length; i += 3) {
+      (rows[runs[i]] ??= []).add(i);
+    }
+    final b = box, out = <int>[];
+    for (var y = (b.top * ky + dy).floor(); y < (b.bottom * ky + dy).ceil(); y++) {
+      for (final i in rows[((y + .5 - dy) / ky).floor()] ?? const <int>[]) {
+        final x0 = (runs[i + 1] * kx + dx).round(), x1 = ((runs[i + 2] + 1) * kx + dx).round() - 1;
+        if (x1 >= x0) out.addAll([y, x0, x1]);
+      }
+    }
+    return Fill(color: color, runs: out, tex: tex, scale: scale);
+  }
 
   bool contains(Offset o) {
     final y = o.dy.floor(), x = o.dx;

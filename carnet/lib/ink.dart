@@ -943,20 +943,49 @@ Future<Fill?> shapeAt(Store store, String page, Offset at) async {
   return closed ? f : null;
 }
 
+/// Donne [color] à l'encre touchée en [o] : seulement l'endroit où l'on passe, ou le trait entier. Rend le nombre
+/// de traits changés.
+int recolor(List<Stroke> strokes, Offset o, double r, int color, {bool whole = false}) {
+  var n = 0;
+  for (var k = strokes.length - 1; k >= 0; k--) {
+    final s = strokes[k];
+    if (s.color == color || s.soft || s.pts.length < 3) continue;
+    final reach = r + s.width / 2, m = s.pts.length ~/ 3;
+    final hit = [for (var i = 0; i < m; i++) (Offset(s.pts[i * 3], s.pts[i * 3 + 1]) - o).distance < reach];
+    if (!hit.contains(true)) continue;
+    n++;
+    if (whole || s.seam || s.hl || !hit.contains(false)) {
+      s.color = color;
+      invalidateStroke(s);
+      continue;
+    }
+    // on coupe là où la couleur change ; les morceaux partagent leur point de coupe, sans trou
+    final parts = <Stroke>[];
+    var a = 0;
+    for (var i = 1; i <= m; i++) {
+      if (i < m && hit[i] == hit[a]) continue;
+      final p = s.like(s.pts.sublist(a * 3, min(m, i + 1) * 3));
+      if (hit[a]) p.color = color;
+      parts.add(p);
+      a = i;
+    }
+    strokes.replaceRange(k, k + 1, parts);
+  }
+  return n;
+}
+
 class InkPainter extends CustomPainter {
   final List<Stroke> strokes;
   final List<Fill> fills;
   final Stroke? cur, twin; // le trait en cours, et son reflet
   final int version;
-  final Rect? selBox;
-  final List<Offset>? lasso;
   final Color accent;
   final bool dark;
   final InkCache? cache;
   final double ratio; // pixels de l'image par unité de page
   final int loose; // les derniers traits, encore en réglage
   final List<Offset> grips; // les poignées d'un volant
-  InkPainter(this.strokes, this.cur, this.version, {this.fills = const [], this.selBox, this.lasso, this.accent = const Color(0xFFB0707A), this.dark = false, this.cache, this.ratio = 2, this.twin, this.loose = 0, this.grips = const []}) : super(repaint: Tex.rev);
+  InkPainter(this.strokes, this.cur, this.version, {this.fills = const [], this.accent = const Color(0xFFB0707A), this.dark = false, this.cache, this.ratio = 2, this.twin, this.loose = 0, this.grips = const []}) : super(repaint: Tex.rev);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -989,17 +1018,6 @@ class InkPainter extends CustomPainter {
     }
     canvas.restore();
     own?.clear();
-    final dash = Paint()
-      ..color = accent
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.6;
-    if (lasso != null && lasso!.length > 1) {
-      final p = Path()..moveTo(lasso!.first.dx, lasso!.first.dy);
-      for (final o in lasso!.skip(1)) {
-        p.lineTo(o.dx, o.dy);
-      }
-      _dashed(canvas, p, dash);
-    }
     for (final (i, o) in grips.indexed) {
       canvas.drawCircle(o, 11, Paint()..color = i == 0 ? Colors.white : accent);
       canvas.drawCircle(
@@ -1010,22 +1028,6 @@ class InkPainter extends CustomPainter {
             ..style = PaintingStyle.stroke
             ..strokeWidth = 2.4);
     }
-    if (selBox != null) {
-      _dashed(canvas, Path()..addRRect(RRect.fromRectAndRadius(selBox!.inflate(8), const Radius.circular(10))), dash);
-      final h = selBox!.inflate(8).bottomRight;
-      canvas.drawCircle(h, 11, Paint()..color = Colors.white);
-      canvas.drawCircle(h, 11, dash..strokeWidth = 2.4);
-    }
-  }
-
-  void _dashed(Canvas canvas, Path p, Paint paint) {
-    for (final m in p.computeMetrics()) {
-      var d = 0.0;
-      while (d < m.length) {
-        canvas.drawPath(m.extractPath(d, min(d + 7, m.length)), paint);
-        d += 12;
-      }
-    }
   }
 
   @override
@@ -1033,15 +1035,6 @@ class InkPainter extends CustomPainter {
 }
 
 // ---------------------------------------------------------------- géométrie
-bool _inPoly(Offset p, List<Offset> poly) {
-  var inside = false;
-  for (var i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    final a = poly[i], b = poly[j];
-    if ((a.dy > p.dy) != (b.dy > p.dy) && p.dx < (b.dx - a.dx) * (p.dy - a.dy) / (b.dy - a.dy) + a.dx) inside = !inside;
-  }
-  return inside;
-}
-
 Rect strokesBounds(List<Stroke> l) {
   var r = Rect.zero;
   var first = true;
@@ -1188,13 +1181,9 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
   bool _penDown = false; // le trait en cours vient du stylet
   final Set<int> _touches = {};
   bool _erasing = false;
-  List<Offset>? _lasso;
+  Offset? _tinting; // on repasse sur l'écriture pour changer sa couleur
+  bool _tinted = false;
   Offset? _shapeA, _shapeB;
-  String _drag = ''; // move, scale
-  Offset _dragLast = Offset.zero;
-  Rect _dragBox0 = Rect.zero;
-  List<List<double>> _dragPts0 = [], _dragCt0 = [];
-  List<(double, double)> _dragHang0 = [];
   int _version = 0;
   final List<Stroke> _fresh = [];
   Timer? _convert, _hold;
@@ -1304,7 +1293,6 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
         setState(() {
           _cur = null;
           _pointer = null;
-          _lasso = null;
           _shapeA = null;
         });
         _live.value++;
@@ -1329,20 +1317,13 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
       return;
     }
     if (desk.tool == 'lasso') {
-      final box = desk.selBox(widget.pageKey);
-      if (box != null) {
-        final b = box.inflate(8);
-        if ((pos - b.bottomRight).distance < 26) {
-          _startDrag('scale', pos, desk, store);
-          return;
-        }
-        if (b.contains(pos)) {
-          _startDrag('move', pos, desk, store);
-          return;
-        }
-        desk.clearSel();
-      }
-      setState(() => _lasso = [pos]);
+      _pointer = null; // voir GroupLayer
+      return;
+    }
+    if (desk.tool == 'teinte') {
+      store.snapshot(widget.pageKey);
+      _tinting = pos;
+      _tint(pos, store, desk);
       return;
     }
     if (desk.tool == 'placer') {
@@ -1473,33 +1454,6 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
     _redraw();
   }
 
-  void _startDrag(String kind, Offset pos, Desk desk, Store store) {
-    store.snapshot(widget.pageKey);
-    _drag = kind;
-    _dragLast = pos;
-    _dragBox0 = desk.selBox(widget.pageKey)!;
-    _dragPts0 = [for (final s in desk.sel) [...s.pts]];
-    _dragCt0 = [for (final s in desk.sel) s.ct];
-    _dragHang0 = [for (final s in desk.sel) (s.drop, s.flare)];
-  }
-
-  void _add(PointerEvent e) {
-    final p = isPen(e) && e.pressure > 0 ? e.pressure.clamp(0.05, 1.0) : 0.5;
-    _cur!.pts.addAll([e.localPosition.dx, e.localPosition.dy, _cur!.tool == 'crayon' ? packLead(p.toDouble(), isPen(e) ? e.tilt * 180 / pi : 0) : p.toDouble()]);
-    _hang(_cur!);
-    invalidateStroke(_cur!);
-    if (_hold?.isActive != true || (e.localPosition - _still).distance > 3) {
-      _still = e.localPosition;
-      _hold?.cancel();
-      _hold = Timer(const Duration(milliseconds: 550), _straighten);
-    }
-    if (isPen(e)) {
-      _tail.add((e.timeStamp, e.localPosition));
-      if (_tail.length > 24) _tail.removeAt(0);
-    }
-    _redraw(); // certaines encres se mélangent à ce qui est dessous : la page est alors redessinée
-  }
-
   void _move(PointerMoveEvent e, Store store, Desk desk) {
     if (e.pointer != _pointer) return;
     final pos = e.localPosition;
@@ -1522,41 +1476,13 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
       if (t.isNotEmpty) _pull(pos, desk, t.first);
       return;
     }
-    if (_drag.isNotEmpty) {
-      if (_drag == 'move') {
-        final d = pos - _dragLast;
-        for (final s in desk.sel) {
-          s.moveClip(1, d.dx, 1, d.dy);
-          for (var i = 0; i + 1 < s.pts.length; i += 3) {
-            s.pts[i] += d.dx;
-            s.pts[i + 1] += d.dy;
-          }
-          invalidateStroke(s);
-        }
-        _dragLast = pos;
-      } else {
-        final o = _dragBox0.topLeft;
-        final k = max(0.15, min((pos.dx - o.dx) / max(_dragBox0.width + 8, 1), (pos.dy - o.dy) / max(_dragBox0.height + 8, 1)));
-        for (var j = 0; j < desk.sel.length; j++) {
-          final s = desk.sel[j];
-          final p0 = _dragPts0[j];
-          for (var i = 0; i + 1 < s.pts.length; i += 3) {
-            s.pts[i] = o.dx + (p0[i] - o.dx) * k;
-            s.pts[i + 1] = o.dy + (p0[i + 1] - o.dy) * k;
-          }
-          s.drop = _dragHang0[j].$1 * k;
-          s.flare = _dragHang0[j].$2 * k;
-          s.ct = _dragCt0[j];
-          s.moveClip(k, o.dx * (1 - k), k, o.dy * (1 - k));
-          invalidateStroke(s);
-        }
+    if (_tinting != null) {
+      // un geste rapide ne saute aucune lettre
+      final a = _tinting!, n = max(1, ((pos - a).distance / desk.eraserSize).ceil());
+      for (var i = 1; i <= n; i++) {
+        _tint(Offset.lerp(a, pos, i / n)!, store, desk);
       }
-      desk.refreshSel();
-      setState(() => _version++);
-      return;
-    }
-    if (_lasso != null) {
-      setState(() => _lasso!.add(pos));
+      _tinting = pos;
       return;
     }
     if (_shapeA != null) {
@@ -1595,24 +1521,14 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
       await store.touchInk(page);
       return;
     }
-    if (_drag.isNotEmpty) {
-      _drag = '';
-      await store.touchInk(page);
-      return;
-    }
-    if (_lasso != null) {
-      final poly = _lasso!;
-      setState(() => _lasso = null);
-      if (poly.length < 3) return;
-      final sel = _strokes(store).where((s) {
-        var inside = 0, n = 0;
-        for (var i = 0; i + 1 < s.pts.length; i += 3) {
-          n++;
-          if (_inPoly(Offset(s.pts[i], s.pts[i + 1]), poly)) inside++;
-        }
-        return n > 0 && inside / n > 0.6;
-      }).toList();
-      desk.setSel(page, sel);
+    if (_tinting != null) {
+      _tinting = null;
+      if (_tinted) {
+        _tinted = false;
+        await store.touchInk(page);
+      } else {
+        store.forget(); // rien n'a changé : rien à annuler
+      }
       return;
     }
     if (_shapeA != null) {
@@ -1663,6 +1579,16 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
     _rub(o, store, desk);
     final axis = _axis(store, desk);
     if (axis != null) _rub(Offset(2 * axis - o.dx, o.dy), store, desk);
+  }
+
+  void _tint(Offset o, Store store, Desk desk) {
+    final axis = _axis(store, desk);
+    final l = _strokes(store);
+    var n = recolor(l, o, desk.eraserSize, desk.penColor, whole: desk.eraseWhole);
+    if (axis != null) n += recolor(l, Offset(2 * axis - o.dx, o.dy), desk.eraserSize, desk.penColor, whole: desk.eraseWhole);
+    if (n == 0) return;
+    _tinted = true;
+    setState(() => _version++);
   }
 
   void _rub(Offset o, Store store, Desk desk) {
@@ -1736,7 +1662,6 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
     final active = desk.mode == Mode.pen;
     // assez fin pour l'écran au zoom actuel, sans créer d'image démesurée
     final ratio = (MediaQuery.devicePixelRatioOf(context) * PageScale.of(context) * ZoomScale.of(context) * 1.4).clamp(1.5, 5.0);
-    final box = active && desk.tool == 'lasso' ? desk.selBox(widget.pageKey) : null;
     final axis = active ? _axis(store, desk) : null;
     final hidden = active && desk.hideInk && _cur == null;
     final trim = active && !hidden && _cur == null ? _trim(desk, strokes) : const <Stroke>[];
@@ -1754,7 +1679,7 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
               child: CustomPaint(
                 painter: InkPainter(hidden ? const [] : strokes, preview, _version + strokes.length,
                     twin: preview == null || axis == null ? null : mirrored(preview, axis),
-                    fills: hidden ? const [] : store.inks[widget.pageKey]?.fills ?? const [], selBox: box, lasso: _lasso, accent: pal.acc, dark: pal.dark, cache: hidden || (_erasing || _drag.isNotEmpty) && !strokes.any((s) => s.soft || s.seam || s.clip != null) ? null : _img, ratio: ratio, loose: trim.length, grips: trim.isEmpty ? const [] : _grips(trim.first)),
+                    fills: hidden ? const [] : store.inks[widget.pageKey]?.fills ?? const [], accent: pal.acc, dark: pal.dark, cache: hidden || (_erasing || desk.hauling) && !strokes.any((s) => s.soft || s.seam || s.clip != null) ? null : _img, ratio: ratio, loose: trim.length, grips: trim.isEmpty ? const [] : _grips(trim.first)),
                 size: Size.infinite,
               ),
             ),
@@ -1765,12 +1690,6 @@ class _InkLayerState extends State<InkLayer> with WidgetsBindingObserver {
         child: IgnorePointer(child: RepaintBoundary(child: CustomPaint(painter: _LivePainter(() => _cur, () => aheadOf(_tail), pal.dark, axis, _live), size: Size.infinite))),
       ),
       if (axis != null && desk.focusPage == widget.pageKey) Positioned(left: axis - 1, top: 0, bottom: 0, width: 2, child: IgnorePointer(child: CustomPaint(painter: _AxisPainter(pal.acc)))),
-      if (box != null && _drag.isEmpty)
-        Positioned(
-          left: max(0.0, box.left - 8),
-          top: max(0.0, box.top - 58),
-          child: _SelBar(page: widget.pageKey),
-        ),
     ]);
   }
 }
@@ -1792,52 +1711,6 @@ class _AxisPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_AxisPainter o) => o.c != c;
-}
-
-/// Actions sur la sélection au lasso.
-class _SelBar extends StatelessWidget {
-  final String page;
-  const _SelBar({required this.page});
-  @override
-  Widget build(BuildContext context) {
-    final store = StoreScope.of(context);
-    final desk = DeskScope.of(context);
-    final pal = Pal.byId(store.theme);
-    Widget b(IconData i, String tip, VoidCallback f) => IconButton(tooltip: tip, onPressed: f, icon: Icon(i, size: 20, color: Colors.white), visualDensity: VisualDensity.compact);
-    return Material(
-      color: pal.ink.withValues(alpha: 0.9),
-      borderRadius: BorderRadius.circular(999),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        b(Icons.palette_outlined, 'Couleur', () async {
-          final c = await pickColor(context, store, title: 'Couleur de la sélection');
-          if (c == null) return;
-          store.snapshot(page);
-          for (final s in desk.sel) {
-            s.color = c;
-            invalidateStroke(s);
-          }
-          await store.touchInk(page);
-        }),
-        b(Icons.copy_rounded, 'Dupliquer', () async {
-          store.snapshot(page);
-          final copies = [
-            for (final s in desk.sel)
-              s.like([for (var i = 0; i < s.pts.length; i++) s.pts[i] + (i % 3 == 2 ? 0 : 24)])..moveClip(1, 24, 1, 24)
-          ];
-          store.ink(page).strokes.addAll(copies);
-          desk.setSel(page, copies);
-          await store.touchInk(page);
-        }),
-        b(Icons.delete_outline_rounded, 'Supprimer', () async {
-          store.snapshot(page);
-          store.ink(page).strokes.removeWhere((s) => desk.sel.contains(s));
-          desk.clearSel();
-          await store.touchInk(page);
-        }),
-        b(Icons.close_rounded, 'Fermer', desk.clearSel),
-      ]),
-    );
-  }
 }
 
 // ---------------------------------------------------------------- la trousse
@@ -1892,6 +1765,7 @@ class PenBar extends StatelessWidget {
     }
 
     final sewing = Desk.isSeam(desk.tool);
+    final rub = desk.tool == 'gomme' || desk.tool == 'teinte';
     final hanging = const {'volant', 'dentelle', 'frange'}.contains(desk.tool); // course plus fine pour les petites tailles
     final color = sewing ? desk.seamColor(desk.tool) : desk.penColor;
     final design = [
@@ -1908,6 +1782,7 @@ class PenBar extends StatelessWidget {
         tool('sil', Icons.accessibility_new_rounded, 'Silhouette', lit: desk.panel == 'sil', onTap: () => desk.togglePanel('sil')),
         if (onVariant != null) tool('variante', Icons.copy_all_rounded, 'Décliner', onTap: onVariant),
         tool('gomme', Icons.auto_fix_normal_outlined, 'Gomme'),
+        tool('teinte', Icons.format_paint_outlined, 'Recolorer'),
       ],
     ];
     final soften = [tool('flou', Icons.blur_on_rounded, 'Flou'), tool('estompe', Icons.swipe_outlined, 'Estompe')];
@@ -1983,20 +1858,20 @@ class PenBar extends StatelessWidget {
                   ]),
                 );
               }),
-            if (isPen || desk.tool == 'gomme')
+            if (isPen || rub)
               SizedBox(
                 width: 380, // toujours la même largeur : les stylos ne bougent pas quand on en change
                 height: 30,
                 child: Row(children: [
-                  Text(desk.tool == 'gomme' ? 'GOMME' : hanging ? 'HAUTEUR' : soft ? 'TAILLE' : 'ÉPAISSEUR', style: body(9.5, pal.soft, w: FontWeight.w800)),
+                  Text(desk.tool == 'gomme' ? 'GOMME' : rub ? 'TAILLE' : hanging ? 'HAUTEUR' : soft ? 'TAILLE' : 'ÉPAISSEUR', style: body(9.5, pal.soft, w: FontWeight.w800)),
                   Expanded(
                     child: Slider(
-                      value: desk.tool == 'gomme' ? desk.eraserSize : hanging ? sqrt(min(500, desk.widthOf(desk.tool))) : desk.widthOf(desk.tool == 'forme' ? 'feutre' : desk.tool),
-                      min: soft ? 8 : hanging ? 2.5 : desk.tool == 'gomme' ? 4 : 0.8,
+                      value: rub ? desk.eraserSize : hanging ? sqrt(min(500, desk.widthOf(desk.tool))) : desk.widthOf(desk.tool == 'forme' ? 'feutre' : desk.tool),
+                      min: soft ? 8 : hanging ? 2.5 : rub ? 4 : 0.8,
                       // course courte pour les stylos fins : le réglage est plus précis
-                      max: soft ? 110 : desk.tool == 'gomme' ? 40 : sewing && nibOf(desk.tool).width >= 5 ? (hanging ? sqrt(500) : 70) : (desk.tool == 'forme' || nibOf(desk.tool).width >= 5 ? 30 : 10),
+                      max: soft ? 110 : rub ? 40 : sewing && nibOf(desk.tool).width >= 5 ? (hanging ? sqrt(500) : 70) : (desk.tool == 'forme' || nibOf(desk.tool).width >= 5 ? 30 : 10),
                       activeColor: pal.acc,
-                      onChanged: (v) => desk.tool == 'gomme' ? desk.setEraser(v) : desk.setWidth(desk.tool == 'forme' ? 'feutre' : desk.tool, hanging ? v * v : v),
+                      onChanged: (v) => rub ? desk.setEraser(v) : desk.setWidth(desk.tool == 'forme' ? 'feutre' : desk.tool, hanging ? v * v : v),
                     ),
                   ),
                   if (soft) ...[
@@ -2014,10 +1889,10 @@ class PenBar extends StatelessWidget {
                     ),
                     SizedBox(width: 34, child: Text(' ${desk.nibAngle.round()}°', style: body(10, pal.ink))),
                   ],
-                  if (desk.tool == 'gomme')
+                  if (rub)
                     ChoiceChip(
                       visualDensity: VisualDensity.compact,
-                      label: Text(desk.eraseWhole ? 'trait entier' : 'précise', style: body(10, pal.ink)),
+                      label: Text(desk.eraseWhole ? 'trait entier' : desk.tool == 'gomme' ? 'précise' : 'là où je passe', style: body(10, pal.ink)),
                       selected: true,
                       onSelected: (_) => desk.toggleEraseWhole(),
                     ),
@@ -2027,6 +1902,7 @@ class PenBar extends StatelessWidget {
           _sep(pal),
           if (!atelier) ...design,
           if (!atelier) tool('gomme', Icons.auto_fix_normal_outlined, 'Gomme'),
+          if (!atelier) tool('teinte', Icons.format_paint_outlined, 'Recolorer'),
           if (!atelier) ...soften,
           tool('lasso', Icons.gesture_rounded, 'Lasso'),
           tool('forme', _shapeIcon(desk.shape), 'Formes', onTap: () {
