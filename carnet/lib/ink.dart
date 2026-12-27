@@ -952,6 +952,11 @@ int recolor(List<Stroke> strokes, Offset o, double r, int color, {bool whole = f
     if (s.color == color || s.soft || s.pts.length < 3) continue;
     final reach = r + s.width / 2, m = s.pts.length ~/ 3;
     final hit = [for (var i = 0; i < m; i++) (Offset(s.pts[i * 3], s.pts[i * 3 + 1]) - o).distance < reach];
+    // le bout partagé avec un morceau déjà recoloré ne compte pas, sinon le trait s'émietterait à chaque passage
+    if (m > 1 && !whole) {
+      if (hit[0] && !hit[1]) hit[0] = false;
+      if (hit[m - 1] && !hit[m - 2]) hit[m - 1] = false;
+    }
     if (!hit.contains(true)) continue;
     n++;
     if (whole || s.seam || s.hl || !hit.contains(false)) {

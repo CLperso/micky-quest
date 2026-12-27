@@ -968,7 +968,8 @@ void main() {
         ..strokes.add(s)
         ..fills.add(f);
       final g = Group.inside(store, page, const [Offset(60, 100), Offset(260, 100), Offset(260, 500), Offset(60, 500)]);
-      expect((g.decos, g.strokes.length, g.fills.length), ({a.id, b.id}, 1, 1));
+      expect(g.decos, {a.id, b.id});
+      expect((g.strokes.length, g.fills.length), (1, 1));
       store.snapshot(page);
       final box = g.box(store)!;
       final h = Haul(store, g, box);
