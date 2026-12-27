@@ -30,7 +30,7 @@ class Hang {
     final closed = len > 60 && (_top.first - _top.last).distance < 8;
     flare = closed ? 0 : fl;
     final h = drop.abs();
-    final r = max(1, (max(6, h * .35) / len * n).round()).clamp(1, max(1, n ~/ 4));
+    final int r = min(max(1, n ~/ 4), max(1, (max(6, h * .35) / len * n).round()));
     Offset p(int i) => closed ? _top[(i % n + n) % n] : _top[i.clamp(0, n)];
     final normal = <Offset>[];
     var mean = Offset.zero;
