@@ -332,7 +332,7 @@ class _GroupLayerState extends State<GroupLayer> {
           child: Center(child: _bar(g, store, desk, pal)),
         ),
       if (g == null && _lasso == null && desk.mode == Mode.deco && desk.focusPage == widget.page)
-        Positioned(top: 12, left: 0, right: 0, child: Center(child: _bar(null, store, desk, pal))),
+        Positioned(bottom: 14, left: 0, right: 0, child: Center(child: _bar(null, store, desk, pal))),
     ]);
   }
 
